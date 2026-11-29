@@ -48,7 +48,8 @@ jobs:
         with:
           python-version: '3.12.12'
       - name: Install the reference SMTP server
-        run: python -m pip install --only-binary=:all: --require-hashes -r tools/interop/requirements.txt
+        run: |
+          python -m pip install --only-binary=:all: --require-hashes -r tools/interop/requirements.txt
       - name: Run the packed example against local SMTP peers
         run: |
           tools/stage-consumer "$RUNNER_TEMP/consumer"
