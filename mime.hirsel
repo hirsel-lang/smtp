@@ -105,31 +105,11 @@ fn text_part(kind: String, text: String, allow: bool, limit: u64) -> Result[Part
         eight_bit: eight))
 }
 
-fn token(x: u8) -> bool {
-    x >= 33 && x <= 126 && !std.list.contains(b"()<>@,;:\\\"/[]?=", x)
-}
-
 fn valid_media_type(s: String) -> Result[(), smtp.Error] {
     let b = string.as_bytes(s)
     checked_value(b, HeaderValue)?
-    let mut previous_slash = false
-    for i in 0u64 .. list.len(b) {
-        let x = b[i]
-        if x == b'/' && !previous_slash && i != 0 && i + 1 < list.len(b) {
-            previous_slash = true
-        } else if !token(x) {
-            return Error(Injection(field: HeaderValue, at: i))
-        }
-    }
-    if !previous_slash {
-        return Error(Injection(field: HeaderValue, at: list.len(b)))
-    }
-    let slash = option.unwrap(std.list.find_byte(b, 0, list.len(b), b'/'))
-    let mut major: Bytes = list.new()
-    for i in 0u64 .. slash {
-        list.push(mut major, std.int.to_ascii_lower(b[i]))
-    }
-    if major == b"multipart" || major == b"message" {
+    let parsed = std.media_type.parse(b) ?=> |_| Unsupported(AttachmentType)
+    if parsed.kind == b"multipart" || parsed.kind == b"message" {
         return Error(Unsupported(AttachmentType))
     }
     Ok(())
@@ -283,10 +263,9 @@ fn body(m: Message, allow: bool, limit: u64) -> Result[Part, smtp.Error] {
     let mut parts: List[Part] = list.new()
     list.push(mut parts, take first)
     for a in m.attachments {
-        // lowering-gap smtp-REPORT §1
-        let part = match attachment_part(a, limit - size) {
-            Ok(take value) => take value,
-            Error(take e) => return Error(at_limit(take e, limit)),
+        let part = attachment_part(a, limit - size) ?=> |e| match e {
+            TooLarge(limit: _) => TooLarge(limit: limit),
+            _ => e,
         }
         size += list.len(part.data)
         list.push(mut parts, take part)

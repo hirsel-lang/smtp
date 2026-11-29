@@ -49,10 +49,9 @@ pub fn build(m: Message, allow_eight_bit: bool, limit: u64) -> Result[Encoded, s
     header(mut out, b"Subject", encoded.data)?
     let when = date(m.date_ms)?
     header(mut out, b"Date", string.as_bytes(when))?
-    // lowering-gap smtp-REPORT §1
-    let part = match body(m, allow_eight_bit, limit - list.len(out.data)) {
-        Ok(take value) => take value,
-        Error(take e) => return Error(at_limit(take e, limit)),
+    let part = body(m, allow_eight_bit, limit - list.len(out.data)) ?=> |e| match e {
+        TooLarge(limit: _) => TooLarge(limit: limit),
+        _ => e,
     }
     let id = message_id(m)?
     header(mut out, b"Message-ID", string.as_bytes(id))?
@@ -435,11 +434,4 @@ fn extra_headers(mut out: Buffer, values: List[(String, String)]) -> Result[(), 
         header(mut out, b, v)?
     }
     Ok(())
-}
-
-fn at_limit(take e: smtp.Error, limit: u64) -> smtp.Error {
-    if let TooLarge(limit: _) = e {
-        return TooLarge(limit: limit)
-    }
-    take e
 }

@@ -6,7 +6,7 @@ absolute deadline per operation. The first release tag follows the separate AUTH
 
 ## Build and bind
 
-Install Hirsel `v0.4.1-pre`. Run `hirsel pack . --locked -o smtp.hpkg` and use
+Install Hirsel `v0.4.2-pre`. Run `hirsel pack . --locked -o smtp.hpkg` and use
 the reported content root in the dependency row.
 
 ```
@@ -39,6 +39,9 @@ A private CA uses `Roots(pem)` and a matching `Roots=sha256:<digest>` TLS rule.
 The client verifies every envelope address and builds the message before MAIL.
 It applies the smaller of the configured message limit and the post-TLS SIZE
 limit. It selects 8bit or quoted-printable for text and base64 for attachments.
+An attachment's media type must parse with `std.media_type.parse` and may carry
+parameters. A malformed type, or a `multipart` or `message` type, returns
+`Unsupported(AttachmentType)`.
 It emits canonical CRLF, folds headers and streams SMTP dot-stuffing over DATA.
 SMTPUTF8, AUTH, direct MX delivery and plaintext submission are outside this lane.
 

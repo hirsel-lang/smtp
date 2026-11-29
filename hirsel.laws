@@ -1,12 +1,13 @@
 hirsel.laws 1
-hirsel.ai/smtp@1/command_laws/appends_exact_command_bytes_after_validation src=ea941d2e07c7499f sig=8873ce73e1704cd8 run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
-hirsel.ai/smtp@1/command_laws/invalid_commands_leave_the_destination_bytes_untouched src=add879492d3d687b sig=5b58f8e10a3bd8ea run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
-hirsel.ai/smtp@1/message_laws/dots_round_trip_without_an_early_data_terminator src=1912146d6226a248 sig=f1fe34d101443388 run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
-hirsel.ai/smtp@1/message_laws/encodes_rfc_headers_and_chooses_the_negotiated_body_encoding src=b566988a9b73ba91 sig=8bb9ced589ecf010 run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
-hirsel.ai/smtp@1/message_laws/refuses_header_controls_with_the_original_offset src=246280a8d3596eb2 sig=b581b37107a15567 run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
-hirsel.ai/smtp@1/reply_laws/reads_one_reply_at_every_split_and_leaves_the_next_reply src=2f6fbd20590de2e0 sig=c2233055694c1377 run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
-hirsel.ai/smtp@1/reply_laws/refuses_invalid_reply_framing_at_the_first_offending_byte src=0e4204bb0d66e971 sig=e15920559c7e88c9 run=c2c0c6612d4cbb79 bug=- oracle=- rows=pending
-hirsel.ai/smtp@1/sim_laws/refuses_downgrade_and_honors_the_original_deadline src=ee3dc0292ba9e1b5 sig=236cc709b2e9d01e run=4e2c39d888a20f27 bug=- oracle=- rows=pending
-hirsel.ai/smtp@1/sim_laws/reports_recipient_split_and_resets_if_none_accepted src=06b6fc6a08bc1308 sig=236cc709b2e9d01e run=4e2c39d888a20f27 bug=- oracle=- rows=pending
-hirsel.ai/smtp@1/sim_laws/upgrades_then_ehlos_and_supports_implicit_tls src=b81f6f35308efc8e sig=236cc709b2e9d01e run=4e2c39d888a20f27 bug=- oracle=- rows=pending
-hirsel.ai/smtp@1/sim_laws/validates_inputs_and_uses_only_post_tls_extensions src=4930da4ff7d4b757 sig=236cc709b2e9d01e run=4e2c39d888a20f27 bug=- oracle=- rows=pending
+hirsel.ai/smtp@1/command_laws/appends_exact_command_bytes_after_validation src=ea941d2e07c7499f sig=8873ce73e1704cd8 run=c2c0c6612d4cbb79 bug=- oracle=- rows=-
+hirsel.ai/smtp@1/command_laws/invalid_commands_leave_the_destination_bytes_untouched src=add879492d3d687b sig=5b58f8e10a3bd8ea run=c2c0c6612d4cbb79 bug=- oracle=- rows=-
+hirsel.ai/smtp@1/message_laws/dots_round_trip_without_an_early_data_terminator src=1912146d6226a248 sig=f1fe34d101443388 run=c2c0c6612d4cbb79 bug=- oracle=- rows=check#1:sampled:100
+hirsel.ai/smtp@1/message_laws/encodes_rfc_headers_and_chooses_the_negotiated_body_encoding src=b566988a9b73ba91 sig=8bb9ced589ecf010 run=c2c0c6612d4cbb79 bug=- oracle=- rows=-
+hirsel.ai/smtp@1/message_laws/refuses_header_controls_with_the_original_offset src=246280a8d3596eb2 sig=b581b37107a15567 run=c2c0c6612d4cbb79 bug=- oracle=- rows=-
+hirsel.ai/smtp@1/message_laws/refuses_malformed_and_composite_attachment_types_as_unsupported src=eec0c78740ac2a9d sig=a65085068ddf4035 run=c2c0c6612d4cbb79 bug=- oracle=- rows=-
+hirsel.ai/smtp@1/reply_laws/reads_one_reply_at_every_split_and_leaves_the_next_reply src=2f6fbd20590de2e0 sig=c2233055694c1377 run=c2c0c6612d4cbb79 bug=- oracle=- rows=-
+hirsel.ai/smtp@1/reply_laws/refuses_invalid_reply_framing_at_the_first_offending_byte src=0e4204bb0d66e971 sig=e15920559c7e88c9 run=c2c0c6612d4cbb79 bug=- oracle=- rows=-
+hirsel.ai/smtp@1/sim_laws/refuses_downgrade_and_honors_the_original_deadline src=ee3dc0292ba9e1b5 sig=90627ae9fa84caf6 run=4e2c39d888a20f27 bug=- oracle=- rows=-
+hirsel.ai/smtp@1/sim_laws/reports_recipient_split_and_resets_if_none_accepted src=06b6fc6a08bc1308 sig=90627ae9fa84caf6 run=4e2c39d888a20f27 bug=- oracle=- rows=-
+hirsel.ai/smtp@1/sim_laws/upgrades_then_ehlos_and_supports_implicit_tls src=b81f6f35308efc8e sig=90627ae9fa84caf6 run=4e2c39d888a20f27 bug=- oracle=- rows=-
+hirsel.ai/smtp@1/sim_laws/validates_inputs_and_uses_only_post_tls_extensions src=4930da4ff7d4b757 sig=90627ae9fa84caf6 run=4e2c39d888a20f27 bug=- oracle=- rows=-

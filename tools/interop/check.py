@@ -163,7 +163,7 @@ def main(package, work):
         connect = [f"Connect {HOST}/32 {port}-{port}" for port in ports]
         tls = [f"Tls {NAME} {port}-{port} Roots=sha256:{digest}" for port in ports]
         subprocess.run(
-            ["hirsel", "build", str(package), "--locked", "--limit", "67108864",
+            ["hirsel", "build", str(package), "--locked", "--set", "build.root_limit=67108864",
              "--grant", "Net=" + ";".join(connect + tls), "--grant", "Clock",
              "--grant", "Stdout", "-o", str(binary)],
             check=True,
