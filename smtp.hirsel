@@ -1,1 +1,49 @@
-// SMTP submission package.
+pub type Security: key = StartTls | Implicit
+
+pub type Target: send {
+    host: String,
+    port: u16,
+    security: Security,
+    trust: Trust,
+    hello_name: String,
+}
+
+pub type Limits: send {
+    reply_line_max: u64,
+    reply_lines_max: u64,
+    message_max: u64,
+    recipients_max: u64,
+}
+
+pub fn limits() -> Limits {
+    Limits(reply_line_max: 512, reply_lines_max: 64, message_max: 26214400, recipients_max: 100)
+}
+
+pub type Mailbox: send {
+    address: String
+}
+
+pub type Reply: send {
+    code: u16,
+    lines: List[Bytes],
+}
+
+pub type Outcome: send {
+    accepted: List[Mailbox],
+    rejected: List[(Mailbox, Reply)],
+    queue_text: Bytes,
+}
+
+pub type Stage: key = Greeting | Ehlo | StartTls | Mail | Rcpt | Data | Body | Reset | Quit
+
+pub type Violation: key = ReplyLineLimit | ReplyCountLimit | BareCr | BareLf | ReplyCode
+    | ReplySeparator | ReplyCodeMismatch | BytesBeforeTls | IncompleteReply | UnexpectedReply
+    | InvalidSize | EmptyRecipients | SessionUnusable | AddressPort | Join
+
+pub type Field: key = HelloName | From | Recipient | HeaderName | HeaderValue | MessageId | Filename
+
+pub type Need: key = SmtpUtf8 | DateRange | HeaderLine | AttachmentType
+
+pub type Error: send = Net(NetError) | Protocol(Violation) | Rejected(stage: Stage, reply: Reply)
+    | TlsUnavailable | NoCapacity | Injection(field: Field, at: u64) | TooLarge(limit: u64)
+    | Unsupported(Need)

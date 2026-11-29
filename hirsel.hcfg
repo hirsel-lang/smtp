@@ -2,7 +2,10 @@ pkg_v1.Package(
     name: "hirsel.ai/smtp",
     version: "1.0.0",
     charge: ChargeV1,
-    sources: [("smtp.hirsel", "smtp")],
+    sources: [("smtp.hirsel", "smtp"), ("reply.hirsel", "reply"), ("command.hirsel", "command"), (
+        "message.hirsel", "message"), ("mime.hirsel", "message"), ("live.hirsel", "live")],
     dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],
-    tests: Some(Tests(sources: [], limit: 67108864, grants: [], runs: [])),
+    tests: Some(Tests(sources: [("reply_laws.hirsel", "reply_laws"), ("command_laws.hirsel",
+        "command_laws"), ("message_laws.hirsel", "message_laws"), ("sim_laws.hirsel", "sim_laws")],
+        limit: 67108864, grants: [Tasks, Env(["HIRSEL_TEST_SIM_SEED"])], runs: [])),
 )

@@ -1,0 +1,11 @@
+pkg_v1.Package(
+    name: "hirsel.ai/smtp_example",
+    version: "1.0.0",
+    charge: ChargeV1,
+    sources: [("main.hirsel", "main")],
+    dependencies: [
+        ("std", Toolchain(package: "std", major: 1, authority: [])),
+        ("smtp", Published(package: "hirsel.ai/smtp", major: 1, root: "@SMTP_ROOT@",
+            locator: Archive("smtp.hpkg"), authority: [Net, Clock])),
+    ],
+)

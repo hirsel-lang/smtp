@@ -1,0 +1,84 @@
+fn fixture() -> smtp.message.Message {
+    let mut to: List[smtp.message.Address] = list.new()
+    list.push(mut to, smtp.message.Address(mailbox: smtp.Mailbox(address: "to@example.net"),
+        name: Some("Destinataire")))
+    let mut attachments: List[smtp.message.Attachment] = list.new()
+    let mut data: Bytes = list.new()
+    for i in 0u8 .. 100 {
+        list.push(mut data, i)
+    }
+    list.push(mut attachments, smtp.message.Attachment(filename: "café.bin",
+        media_type: "application/octet-stream", data: take data))
+    let mut extra: List[(String, String)] = list.new()
+    list.push(mut extra, (string.from("X-Fixture"), string.from("interop")))
+    let mut subject = string.repeat("é", 20)
+    string.push(mut subject, "界")
+    string.push(mut subject, string.repeat(" café", 20))
+    smtp.message.Message(from: smtp.message.Address(mailbox: smtp.Mailbox(
+        address: "from@example.net"), name: Some("Expéditeur")), to: take to, cc: list.new(),
+        subject: take subject, date_ms: 0, message_id: None, text: Some("café\n.\n..\r\nfinal\r"),
+        html: Some("<p>café</p>\n"), attachments: take attachments, extra: take extra)
+}
+
+fn exit_error(status: u8) -> Exit {
+    Exit(status: status)
+}
+
+pub fn main(argv: Args, n: Net, c: Clock, out: Stdout) -> Result[(), Exit] waits {
+    let Some(mode) = args.get(argv, 0) else {
+        return Error(exit_error(2))
+    }
+    let msg = fixture()
+    let l = smtp.limits()
+    if mode == "emit-7bit" || mode == "emit-8bit" {
+        let encoded = smtp.message.build(msg, mode == "emit-8bit",
+            l.message_max) ?=> |_| exit_error(3)
+        stdout.write_bytes(out, smtp.message.wire_bytes(encoded)) ?=> |_| exit_error(4)
+        return Ok(())
+    }
+    let Some(port_text) = args.get(argv, 1) else {
+        return Error(exit_error(2))
+    }
+    let port64 = std.int.parse_uint(port_text, 10) ?=> |_| exit_error(2)
+    if port64 == 0 || port64 > 65535 {
+        return Error(exit_error(2))
+    }
+    let port: u16 = int.narrow(port64)
+    let Some(pem) = args.get(argv, 2) else {
+        return Error(exit_error(2))
+    }
+    let security: smtp.Security = if mode == "implicit" {
+        Implicit
+    } else {
+        StartTls
+    }
+    let target = smtp.Target(host: "submission.test", port: port, security: security, trust: Roots(
+        clone(string.as_bytes(pem))), hello_name: "client.test")
+    let until = At(c, std.clock.deadline_after_ms(host.mono_ns(c), 10000))
+    let opened = smtp.live.open(n, Addr(ip: V4(2130706433), port: port), target, l, until)
+    if mode == "buffered-refusal" {
+        return match take opened {
+            Error(Protocol(BytesBeforeTls)) => Ok(()),
+            _ => Error(exit_error(7)),
+        }
+    }
+    if mode == "unread-refusal" {
+        return match take opened {
+            Error(Net(Tls(Protocol(0)))) => Ok(()),
+            _ => Error(exit_error(8)),
+        }
+    }
+    let mut s = match take opened {
+        Ok(take session) => take session,
+        Error(Net(Tls(_))) => return Error(exit_error(9)),
+        Error(_) => return Error(exit_error(5)),
+    }
+    let mut recipients: List[smtp.Mailbox] = list.new()
+    list.push(mut recipients, smtp.Mailbox(address: "to@example.net"))
+    let sent = smtp.live.send(mut s, msg.from.mailbox, recipients, msg, until) ?=> |_| exit_error(6)
+    if list.len(sent.accepted) != 1 || list.len(sent.rejected) != 0 {
+        return Error(exit_error(10))
+    }
+    smtp.live.quit(take s, until) ?=> |_| exit_error(11)
+    Ok(())
+}

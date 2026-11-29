@@ -1,0 +1,348 @@
+const READ_CHUNK: u64 = 4096
+
+type Extensions {
+    eight_bit: bool,
+    size: bool,
+    maximum: Option[u64],
+}
+
+type Stream {
+    reader: ReadHalf,
+    writer: WriteHalf,
+    buffered: Bytes,
+    at: u64,
+}
+
+type State: key = Idle | NeedsReset | Unusable
+
+pub opaque resource type Session {
+    stream: Stream,
+    limits: smtp.Limits,
+    extensions: Extensions,
+    state: State,
+}
+
+fn stream(take reader: ReadHalf, take writer: WriteHalf) -> Stream {
+    Stream(reader: take reader, writer: take writer, buffered: list.with_capacity(READ_CHUNK),
+        at: 0)
+}
+
+fn send_all(mut s: Stream, b: Bytes, until: Until) -> Result[(), smtp.Error] waits {
+    let end = list.len(b)
+    let mut at: u64 = 0
+    while at < end {
+        let n = host.send_pair(mut s.writer, list.slice(b, at, end), b"", until) ?=> |e| Net(e)
+        if n == 0 {
+            return Error(Net(Reset))
+        }
+        at += n
+    }
+    Ok(())
+}
+
+fn receive(mut s: Stream, max_receive: u64, until: Until) -> Result[(), smtp.Error] waits {
+    list.clear(mut s.buffered)
+    s.at = 0
+    let count = host.recv_bounded(mut s.reader, mut s.buffered, max_receive, until) ?=> |e| Net(e)
+    if count == 0 {
+        return Error(Protocol(IncompleteReply))
+    }
+    Ok(())
+}
+
+fn read_reply(mut s: Stream, limits: smtp.Limits, until: Until) -> Result[smtp.Reply,
+    smtp.Error] waits {
+    let mut parser = reply.new(limits)
+    loop {
+        if s.at == list.len(s.buffered) {
+            receive(mut s, READ_CHUNK, until)?
+        }
+        if let Event(take answer) = reply.feed(mut parser, s.buffered, mut s.at)? {
+            return Ok(take answer)
+        }
+    }
+}
+
+fn go_ahead(mut s: Stream, limits: smtp.Limits, until: Until) -> Result[smtp.Reply,
+    smtp.Error] waits {
+    let mut single = limits
+    single.reply_lines_max = order.min(limits.reply_lines_max, 1)
+    let mut parser = reply.new(single)
+    for _ in 0u64 .. limits.reply_line_max {
+        receive(mut s, 1, until)?
+        if let Event(take answer) = reply.feed(mut parser, s.buffered, mut s.at)? {
+            return Ok(take answer)
+        }
+    }
+    Error(Protocol(ReplyLineLimit))
+}
+
+fn issue(mut s: Stream, l: smtp.Limits, b: Bytes, until: Until) -> Result[smtp.Reply,
+    smtp.Error] waits {
+    if s.at != list.len(s.buffered) {
+        return Error(Protocol(UnexpectedReply))
+    }
+    send_all(mut s, b, until)?
+    read_reply(mut s, l, until)
+}
+
+fn require(take answer: smtp.Reply, code: u16, stage: smtp.Stage) -> Result[smtp.Reply,
+    smtp.Error] {
+    if answer.code == code {
+        return Ok(take answer)
+    }
+    Error(Rejected(stage: stage, reply: take answer))
+}
+
+fn extension_is(line: Bytes, end: u64, want: Bytes) -> bool {
+    if end != list.len(want) {
+        return false
+    }
+    for i in 0u64 .. end {
+        if std.int.to_ascii_lower(line[i]) != want[i] {
+            return false
+        }
+    }
+    true
+}
+
+fn extension_end(line: Bytes) -> u64 {
+    let n = list.len(line)
+    match std.list.find_byte2(line, 0, n, 32, 9) {
+        Some(at) => at,
+        None => n,
+    }
+}
+
+fn offers_starttls(r: smtp.Reply) -> bool {
+    for i in 1u64 .. list.len(r.lines) {
+        let line = r.lines[i]
+        if extension_is(line, extension_end(line), b"starttls") {
+            return true
+        }
+    }
+    false
+}
+
+fn advertised(r: smtp.Reply) -> Result[Extensions, smtp.Error] {
+    let mut ext = Extensions(eight_bit: false, size: false, maximum: None)
+    for i in 1u64 .. list.len(r.lines) {
+        let line = r.lines[i]
+        let n = list.len(line)
+        let word = extension_end(line)
+        if extension_is(line, word, b"8bitmime") {
+            ext.eight_bit = true
+        }
+        if extension_is(line, word, b"size") {
+            ext.size = true
+            let mut start = word
+            while start < n && (line[start] == 32 || line[start] == 9) {
+                start += 1
+            }
+            let mut end = n
+            while end > start && (line[end - 1] == 32 || line[end - 1] == 9) {
+                end -= 1
+            }
+            if start == end {
+                continue
+            }
+            let limit = std.int.parse_decimal_span(line, start, end,
+                18446744073709551615) ?=> |_| Protocol(InvalidSize)
+            if limit != 0 {
+                ext.maximum = Some(match ext.maximum {
+                    Some(previous) => order.min(previous, limit),
+                    None => limit,
+                })
+            }
+        }
+    }
+    Ok(ext)
+}
+
+fn ehlo(mut s: Stream, l: smtp.Limits, wire: Bytes, until: Until) -> Result[smtp.Reply,
+    smtp.Error] waits {
+    require(issue(mut s, l, wire, until)?, 250, Ehlo)
+}
+
+fn request_upgrade(take socket: Socket, l: smtp.Limits, hello: Bytes, until: Until) -> Result[
+    Socket, smtp.Error] waits {
+    let (take reader, take writer) = net.split(take socket)
+    let mut plain = stream(take reader, take writer)
+    let _ = require(read_reply(mut plain, l, until)?, 220, Greeting)?
+    let before = ehlo(mut plain, l, hello, until)?
+    if !offers_starttls(before) {
+        return Error(TlsUnavailable)
+    }
+    if plain.at != list.len(plain.buffered) {
+        return Error(Protocol(BytesBeforeTls))
+    }
+    let mut command_bytes: Bytes = list.new()
+    command.starttls(mut command_bytes)
+    send_all(mut plain, command_bytes, until)?
+    let ready = go_ahead(mut plain, l, until)?
+    if ready.code != 220 {
+        return Error(TlsUnavailable)
+    }
+    let Stream(reader: take r, writer: take w, ..) = take plain
+    match net.join(take r, take w) {
+        Ok(take joined) => Ok(take joined),
+        Error(_) => Error(Protocol(Join)),
+    }
+}
+
+/// Uses a caller-resolved address and verifies TLS against the configured hostname.
+pub fn open(n: Net, at: Addr, target: smtp.Target, limits: smtp.Limits, until: Until) -> Result[
+    Session, smtp.Error] waits {
+    let mut hello: Bytes = list.new()
+    command.ehlo(target.hello_name, mut hello)?
+    if target.port != at.port {
+        return Error(Protocol(AddressPort))
+    }
+    let socket = host.connect(n, at, until) ?=> |e| Net(e)
+    let upgraded = if target.security == StartTls {
+        request_upgrade(take socket, limits, hello, until)?
+    } else {
+        take socket
+    }
+    let alpn: List[String] = list.new()
+    let (take reader, take writer, _) = tls.connect(n, take upgraded, target.host, target.trust,
+        alpn, until) ?=> |e| Net(e)
+    let mut secured = stream(take reader, take writer)
+    if target.security == Implicit {
+        let _ = require(read_reply(mut secured, limits, until)?, 220, Greeting)?
+    }
+    let after = ehlo(mut secured, limits, hello, until)?
+    let ext = advertised(after)?
+    match Session(stream: take secured, limits: limits, extensions: ext, state: Idle) {
+        Ok(take session) => Ok(take session),
+        Error(_) => Error(NoCapacity),
+    }
+}
+
+fn rejection(s: smtp.Reply) -> bool {
+    s.code >= 400
+}
+
+fn mark_rejected(mut s: Session, answer: smtp.Reply, next: State) {
+    if rejection(answer) && answer.code != 421 {
+        s.state = next
+    }
+}
+
+fn reply_text(answer: smtp.Reply) -> Bytes {
+    let mut text: Bytes = list.new()
+    for i in 0u64 .. list.len(answer.lines) {
+        if i != 0 {
+            list.append(mut text, b"\r\n")
+        }
+        list.append(mut text, answer.lines[i])
+    }
+    take text
+}
+
+pub fn send(mut s: Session, from: smtp.Mailbox, to: List[smtp.Mailbox], msg: message.Message,
+    until: Until) -> Result[smtp.Outcome, smtp.Error] waits {
+    if s.state != Idle {
+        return Error(Protocol(SessionUnusable))
+    }
+    if list.len(to) == 0 {
+        return Error(Protocol(EmptyRecipients))
+    }
+    let l = s.limits
+    if list.len(to) > l.recipients_max {
+        return Error(TooLarge(limit: l.recipients_max))
+    }
+    command.validate_mailbox(from.address, From)?
+    for recipient in to {
+        let _ = command.validate_mailbox(recipient.address, Recipient)?
+    }
+    let maximum = match s.extensions.maximum {
+        Some(peer) => order.min(l.message_max, peer),
+        None => l.message_max,
+    }
+    let encoded = message.build(msg, s.extensions.eight_bit, maximum)?
+    let wire_size = list.len(message.wire_bytes(encoded))
+    let size = if s.extensions.size {
+        Some(wire_size)
+    } else {
+        None
+    }
+    let mut request: Bytes = list.new()
+    command.mail(from, size, message.is_eight_bit(encoded), mut request)?
+    s.state = Unusable
+    let mail = issue(mut s.stream, l, request, until)?
+    if mail.code != 250 {
+        mark_rejected(mut s, mail, Idle)
+        return Error(Rejected(stage: Mail, reply: take mail))
+    }
+    let mut accepted: List[smtp.Mailbox] = list.new()
+    let mut rejected: List[(smtp.Mailbox, smtp.Reply)] = list.new()
+    for recipient in to {
+        list.clear(mut request)
+        command.rcpt(recipient, mut request)?
+        let r = issue(mut s.stream, l, request, until)?
+        if r.code == 250 || r.code == 251 || r.code == 252 {
+            list.push(mut accepted, clone(recipient))
+        } else if rejection(r) && r.code != 421 {
+            list.push(mut rejected, (clone(recipient), take r))
+        } else {
+            return Error(Rejected(stage: Rcpt, reply: take r))
+        }
+    }
+    if list.len(accepted) == 0 {
+        s.state = NeedsReset
+        reset(mut s, until)?
+        let Some((_, take answer)) = list.pop(mut rejected) else {
+            return Error(Protocol(UnexpectedReply))
+        }
+        return Error(Rejected(stage: Rcpt, reply: take answer))
+    }
+    list.clear(mut request)
+    command.data(mut request)
+    let ready = issue(mut s.stream, l, request, until)?
+    if ready.code != 354 {
+        mark_rejected(mut s, ready, NeedsReset)
+        return Error(Rejected(stage: Data, reply: take ready))
+    }
+    if s.stream.at != list.len(s.stream.buffered) {
+        return Error(Protocol(UnexpectedReply))
+    }
+    let mut cursor: u64 = 0
+    while cursor < wire_size {
+        list.clear(mut request)
+        message.stuff(encoded, mut cursor, mut request)
+        send_all(mut s.stream, request, until)?
+    }
+    send_all(mut s.stream, b".\r\n", until)?
+    let queued = read_reply(mut s.stream, l, until)?
+    if queued.code != 250 {
+        mark_rejected(mut s, queued, Idle)
+        return Error(Rejected(stage: Body, reply: take queued))
+    }
+    s.state = Idle
+    Ok(smtp.Outcome(accepted: take accepted, rejected: take rejected, queue_text: reply_text(
+        queued)))
+}
+
+pub fn reset(mut s: Session, until: Until) -> Result[(), smtp.Error] waits {
+    if s.state == Unusable {
+        return Error(Protocol(SessionUnusable))
+    }
+    let mut request: Bytes = list.new()
+    command.reset(mut request)
+    s.state = Unusable
+    let _ = require(issue(mut s.stream, s.limits, request, until)?, 250, Reset)?
+    s.state = Idle
+    Ok(())
+}
+
+pub fn quit(take s: Session, until: Until) -> Result[(), smtp.Error] waits {
+    let mut session = take s
+    if session.state == Unusable {
+        return Error(Protocol(SessionUnusable))
+    }
+    let mut request: Bytes = list.new()
+    command.quit(mut request)
+    let _ = require(issue(mut session.stream, session.limits, request, until)?, 221, Quit)?
+    Ok(())
+}

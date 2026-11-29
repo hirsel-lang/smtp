@@ -1,0 +1,445 @@
+pub type Address: send {
+    mailbox: smtp.Mailbox,
+    name: Option[String],
+}
+
+pub type Attachment: send {
+    filename: String,
+    media_type: String,
+    data: Bytes,
+}
+
+pub type Message: send {
+    from: Address,
+    to: List[Address],
+    cc: List[Address],
+    subject: String,
+    date_ms: u64,
+    message_id: Option[String],
+    text: Option[String],
+    html: Option[String],
+    attachments: List[Attachment],
+    extra: List[(String, String)],
+}
+
+pub opaque type Encoded {
+    wire: Bytes,
+    eight_bit: bool,
+}
+
+pub fn wire_bytes(m: Encoded) -> View[Bytes] in m {
+    list.slice(m.wire, 0, list.len(m.wire))
+}
+
+pub fn is_eight_bit(m: Encoded) -> bool {
+    m.eight_bit
+}
+
+pub fn build(m: Message, allow_eight_bit: bool, limit: u64) -> Result[Encoded, smtp.Error] {
+    let mut out = buffer(limit)
+    let mut from = buffer(limit)
+    address(mut from, m.from, From)?
+    header(mut out, b"From", from.data)?
+    addresses(mut out, m.to, b"To")?
+    addresses(mut out, m.cc, b"Cc")?
+    let subject = string.as_bytes(m.subject)
+    checked_value(subject, HeaderValue)?
+    let mut encoded = buffer(limit)
+    encoded_value(mut encoded, subject)?
+    header(mut out, b"Subject", encoded.data)?
+    let when = date(m.date_ms)?
+    header(mut out, b"Date", string.as_bytes(when))?
+    // lowering-gap smtp-REPORT §1
+    let part = match body(m, allow_eight_bit, limit - list.len(out.data)) {
+        Ok(take value) => take value,
+        Error(take e) => return Error(at_limit(take e, limit)),
+    }
+    let id = message_id(m)?
+    header(mut out, b"Message-ID", string.as_bytes(id))?
+    extra_headers(mut out, m.extra)?
+    header(mut out, b"MIME-Version", b"1.0")?
+    append_part(mut out, part)?
+    let Buffer(data: take wire, limit: _) = take out
+    Ok(Encoded(wire: take wire, eight_bit: part.eight_bit))
+}
+
+/// Appends at most 4096 wire bytes. The caller supplies the final dot line.
+pub fn stuff(m: Encoded, mut at: u64, mut out: Bytes) {
+    let b = wire_bytes(m)
+    let mut left: u64 = 4096
+    while at < list.len(b) && left != 0 {
+        if b[at] == b'.' && (at == 0 || (at >= 2 && b[at - 2] == 13 && b[at - 1] == 10)) {
+            if left == 1 {
+                return
+            }
+            list.push(mut out, b'.')
+            left -= 1
+        }
+        list.push(mut out, b[at])
+        at += 1
+        left -= 1
+    }
+}
+
+type Buffer {
+    data: Bytes,
+    limit: u64,
+}
+
+fn buffer(limit: u64) -> Buffer {
+    Buffer(data: list.new(), limit: limit)
+}
+
+fn put(mut out: Buffer, b: Bytes) -> Result[(), smtp.Error] {
+    if list.len(b) > out.limit - list.len(out.data) {
+        return Error(TooLarge(limit: out.limit))
+    }
+    list.append(mut out.data, b)
+    Ok(())
+}
+
+fn byte(mut out: Buffer, b: u8) -> Result[(), smtp.Error] {
+    if list.len(out.data) == out.limit {
+        return Error(TooLarge(limit: out.limit))
+    }
+    list.push(mut out.data, b)
+    Ok(())
+}
+
+fn checked_value(b: Bytes, field: smtp.Field) -> Result[(), smtp.Error] {
+    for i in 0u64 .. list.len(b) {
+        if (b[i] < 32 && b[i] != 9) || b[i] == 127 {
+            return Error(Injection(field: field, at: i))
+        }
+    }
+    Ok(())
+}
+
+fn whitespace(b: u8) -> bool {
+    b == 32 || b == 9
+}
+
+fn word_end(b: Bytes, start: u64) -> u64 {
+    let mut end = start
+    while end < list.len(b) && !whitespace(b[end]) {
+        end += 1
+    }
+    end
+}
+
+fn header(mut out: Buffer, name: Bytes, value: Bytes) -> Result[(), smtp.Error] {
+    let length = list.len(name)
+    if length > 997 {
+        return Error(Unsupported(HeaderLine))
+    }
+    put(mut out, name)?
+    byte(mut out, b':')?
+    let mut column = length + 1
+    if column + 1 + word_end(value, 0) > 998 {
+        put(mut out, b"\r\n")?
+        column = 0
+    }
+    byte(mut out, 32)?
+    column += 1
+    let mut at: u64 = 0
+    while at < list.len(value) {
+        let foldable = whitespace(value[at])
+        let start = if foldable {
+            at + 1
+        } else {
+            at
+        }
+        let end = word_end(value, start)
+        let width = end - at
+        if foldable && (column + width > 76) {
+            put(mut out, b"\r\n")?
+            column = 0
+        }
+        if column + width > 998 {
+            return Error(Unsupported(HeaderLine))
+        }
+        put(mut out, list.slice(value, at, end))?
+        column += width
+        at = end
+    }
+    put(mut out, b"\r\n")
+}
+
+fn has_high_bytes(b: Bytes) -> bool {
+    for x in b {
+        if x >= 128 {
+            return true
+        }
+    }
+    false
+}
+
+fn encoded_words(mut out: Buffer, b: Bytes) -> Result[(), smtp.Error] {
+    let mut at: u64 = 0
+    while at < list.len(b) {
+        let mut end = at + 39
+        if end > list.len(b) {
+            end = list.len(b)
+        }
+        while end < list.len(b) && b[end] & 0xc0 == 0x80 {
+            end -= 1
+        }
+        if at != 0 {
+            byte(mut out, 32)?
+        }
+        put(mut out, b"=?UTF-8?B?")?
+        let part = std.base64.encode_string(list.slice(b, at, end))
+        put(mut out, string.as_bytes(part))?
+        put(mut out, b"?=")?
+        at = end
+    }
+    Ok(())
+}
+
+fn needs_encoded_words(b: Bytes) -> bool {
+    let n = list.len(b)
+    for i in 0u64 .. n {
+        if b[i] >= 128 || (b[i] == b'=' && i + 1 < n && b[i + 1] == b'?') {
+            return true
+        }
+    }
+    false
+}
+
+fn encoded_value(mut out: Buffer, b: Bytes) -> Result[(), smtp.Error] {
+    if needs_encoded_words(b) {
+        encoded_words(mut out, b)
+    } else {
+        put(mut out, b)
+    }
+}
+
+fn quoted(mut out: Buffer, b: Bytes) -> Result[(), smtp.Error] {
+    byte(mut out, b'"')?
+    for x in b {
+        if x == b'"' || x == b'\\' {
+            byte(mut out, b'\\')?
+        }
+        byte(mut out, x)?
+    }
+    byte(mut out, b'"')
+}
+
+fn address(mut out: Buffer, a: Address, field: smtp.Field) -> Result[(), smtp.Error] {
+    command.validate_mailbox(a.mailbox.address, field)?
+    if let Some(display) = a.name {
+        let b = string.as_bytes(display)
+        checked_value(b, HeaderValue)?
+        if needs_encoded_words(b) {
+            encoded_words(mut out, b)?
+        } else {
+            quoted(mut out, b)?
+        }
+        put(mut out, b" <")?
+        put(mut out, string.as_bytes(a.mailbox.address))?
+        return byte(mut out, b'>')
+    }
+    put(mut out, string.as_bytes(a.mailbox.address))
+}
+
+fn addresses(mut out: Buffer, values: List[Address], name: Bytes) -> Result[(), smtp.Error] {
+    if list.len(values) == 0 {
+        return Ok(())
+    }
+    let mut encoded = buffer(out.limit)
+    for i in 0u64 .. list.len(values) {
+        if i != 0 {
+            put(mut encoded, b", ")?
+        }
+        address(mut encoded, values[i], Recipient)?
+    }
+    header(mut out, name, encoded.data)
+}
+
+fn two(mut out: String, n: u8) {
+    string.push_uint(mut out, int.widen(n), 10, 2, '0')
+}
+
+fn date(ms: u64) -> Result[String, smtp.Error] {
+    let Some(ts) = std.time.from_unix_ms(ms) else {
+        return Error(Unsupported(DateRange))
+    }
+    let Some(civil) = std.time.civil(ts, 0) else {
+        return Error(Unsupported(DateRange))
+    }
+    let day = std.time.date_of(civil)
+    let weekday = match std.time.weekday(day) {
+        Monday => "Mon",
+        Tuesday => "Tue",
+        Wednesday => "Wed",
+        Thursday => "Thu",
+        Friday => "Fri",
+        Saturday => "Sat",
+        Sunday => "Sun",
+    }
+    let month = list.slice(b"JanFebMarAprMayJunJulAugSepOctNovDec", 3u64 * int.widen(std.time.month(
+        day) - 1), 3u64 * int.widen(std.time.month(day)))
+    let mut out = string.from(weekday)
+    string.push(mut out, ", ")
+    two(mut out, std.time.day(day))
+    string.push(mut out, " ")
+    let month_text = result.unwrap(string.from_utf8(clone(month)))
+    string.push(mut out, month_text)
+    string.push(mut out, " ")
+    string.push_uint(mut out, int.widen(std.time.year(day)), 10, 4, '0')
+    string.push(mut out, " ")
+    two(mut out, std.time.hour(civil))
+    string.push(mut out, ":")
+    two(mut out, std.time.minute(civil))
+    string.push(mut out, ":")
+    two(mut out, std.time.second(civil))
+    string.push(mut out, " +0000")
+    Ok(take out)
+}
+
+pub fn date_now(c: Clock) -> u64 {
+    host.wall_ms(c)
+}
+
+fn hash_bytes(mut hash: std.sha256.Sha256, b: Bytes) {
+    let n = list.len(b)
+    for i in 0u64 .. 8 {
+        let digit: u8 = int.narrow((n >> (8 * i)) & 255)
+        std.sha256.add_byte(mut hash, digit)
+    }
+    std.sha256.add(mut hash, b, 0, n)
+}
+
+fn digest_hex(hash: std.sha256.Sha256) -> String {
+    let digest = std.sha256.finish(hash)
+    let mut raw: Bytes = list.with_capacity(32)
+    for x in digest {
+        list.push(mut raw, x)
+    }
+    std.hex.encode(raw)
+}
+
+fn hash_text(mut hash: std.sha256.Sha256, text: Option[String]) {
+    if let Some(s) = text {
+        std.sha256.add_byte(mut hash, 1)
+        hash_bytes(mut hash, string.as_bytes(s))
+    } else {
+        std.sha256.add_byte(mut hash, 0)
+    }
+}
+
+fn id_atom(b: Bytes, start: u64, end: u64) -> Result[(), smtp.Error] {
+    let mut need_atom = true
+    for at in start .. end {
+        if b[at] == b'.' && !need_atom {
+            need_atom = true
+        } else if command.atext(b[at]) {
+            need_atom = false
+        } else {
+            return Error(Injection(field: MessageId, at: at))
+        }
+    }
+    if need_atom {
+        return Error(Injection(field: MessageId, at: end))
+    }
+    Ok(())
+}
+
+fn supplied_id(s: String) -> Result[(), smtp.Error] {
+    let b = string.as_bytes(s)
+    checked_value(b, MessageId)?
+    let n = list.len(b)
+    if n < 5 || b[0] != b'<' {
+        return Error(Injection(field: MessageId, at: 0))
+    }
+    if b[n - 1] != b'>' {
+        return Error(Injection(field: MessageId, at: n - 1))
+    }
+    let Some(at) = std.list.find_byte(b, 1, n - 1, b'@') else {
+        return Error(Injection(field: MessageId, at: n - 1))
+    }
+    id_atom(b, 1, at)?
+    let start = at + 1
+    if start == n - 1 || b[start] != b'[' {
+        return id_atom(b, start, n - 1)
+    }
+    if b[n - 2] != b']' {
+        return Error(Injection(field: MessageId, at: n - 2))
+    }
+    for i in start + 1 .. n - 2 {
+        let x = b[i]
+        if x < 33 || x > 126 || (x >= b'[' && x <= b']') {
+            return Error(Injection(field: MessageId, at: i))
+        }
+    }
+    Ok(())
+}
+
+fn message_id(m: Message) -> Result[String, smtp.Error] {
+    if let Some(given) = m.message_id {
+        supplied_id(given)?
+        return Ok(clone(given))
+    }
+    let mut hash = std.sha256.start()
+    let mut epoch = string.from("")
+    string.push_u64(mut epoch, m.date_ms)
+    hash_bytes(mut hash, string.as_bytes(epoch))
+    let sender = string.as_bytes(m.from.mailbox.address)
+    hash_bytes(mut hash, sender)
+    hash_text(mut hash, m.text)
+    hash_text(mut hash, m.html)
+    for attachment in m.attachments {
+        hash_bytes(mut hash, string.as_bytes(attachment.filename))
+        hash_bytes(mut hash, string.as_bytes(attachment.media_type))
+        hash_bytes(mut hash, attachment.data)
+    }
+    let mut id = string.from("<")
+    string.push(mut id, digest_hex(hash))
+    let domain = command.validate_mailbox(m.from.mailbox.address, From)?
+    string.push(mut id, "@")
+    string.push(mut id, string.slice(m.from.mailbox.address, domain, list.len(sender)))
+    string.push(mut id, ">")
+    Ok(take id)
+}
+
+fn extra_headers(mut out: Buffer, values: List[(String, String)]) -> Result[(), smtp.Error] {
+    for pair in values {
+        let (name, value) = pair
+        let b = string.as_bytes(name)
+        let v = string.as_bytes(value)
+        if list.len(b) == 0 {
+            return Error(Injection(field: HeaderName, at: 0))
+        }
+        for i in 0u64 .. list.len(b) {
+            let x = b[i]
+            if x < 33 || x > 126 || x == b':' {
+                return Error(Injection(field: HeaderName, at: i))
+            }
+        }
+        checked_value(v, HeaderValue)?
+        if list.len(b) > 997 {
+            return Error(Unsupported(HeaderLine))
+        }
+        let mut lower: Bytes = list.with_capacity(list.len(b))
+        for x in b {
+            list.push(mut lower, std.int.to_ascii_lower(x))
+        }
+        if lower == b"from" || lower == b"to" || lower == b"cc" || lower == b"subject" || lower ==
+            b"date" || lower == b"message-id" || lower == b"mime-version" || lower ==
+            b"content-type" || lower == b"content-transfer-encoding" {
+            return Error(Injection(field: HeaderName, at: 0))
+        }
+        if has_high_bytes(v) {
+            return Error(Unsupported(SmtpUtf8))
+        }
+        header(mut out, b, v)?
+    }
+    Ok(())
+}
+
+fn at_limit(take e: smtp.Error, limit: u64) -> smtp.Error {
+    if let TooLarge(limit: _) = e {
+        return TooLarge(limit: limit)
+    }
+    take e
+}

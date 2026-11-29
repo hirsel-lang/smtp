@@ -1,0 +1,364 @@
+type Script: key + send = StartTls | Implicit | NoTls | RefusedTls | Stalled | Partial | AllRejected
+    | InvalidInput | OldExtensions | ServerSize
+
+type Link: send {
+    port: Served[NetOp],
+    clock: Clock,
+    plan: std.sim.world.Plan,
+}
+
+type Peer: send {
+    listener: Listener,
+    script: Script,
+    until: Until,
+}
+
+const DEADLINE: u64 = 1000
+
+fn drive(take initial: std.sim.world.World) waits {
+    let mut world = take initial
+    std.sim.world.run(mut world)
+}
+
+fn serve(take link: Link) waits {
+    let Link(port: take port, clock, plan: take initial) = take link
+    let mut plan = take initial
+    let mut net = std.sim.net.new(std.sim.net.Config(queue_bytes: 64, fragment_bytes: 8,
+        latency_ns: 1))
+    std.sim.net.handshake_as(mut net, string.from("submission.test"), Ok(Handshake(protocol: None,
+        peer: (0, 0, 0, 0))))
+    let _ = std.sim.net.serve(net, mut plan, clock, take port)
+}
+
+fn send_all(mut w: WriteHalf, data: Bytes, until: Until) waits {
+    let end = list.len(data)
+    let mut at: u64 = 0
+    while at < end {
+        let n = result.unwrap(host.send_pair(mut w, list.slice(data, at, end), b"", until))
+        if n == 0 {
+            fail("scripted peer could not send")
+        }
+        at += n
+    }
+}
+
+fn read_line(mut r: ReadHalf, until: Until) -> Bytes waits {
+    let mut line: Bytes = list.with_capacity(1000)
+    while list.len(line) < 1000 {
+        if result.unwrap(host.recv_bounded(mut r, mut line, 1, until)) == 0 {
+            fail("session closed before the next SMTP line")
+        }
+        if line[list.len(line) - 1] == 10 {
+            return take line
+        }
+    }
+    fail("overlong line from session")
+}
+
+fn expect(mut r: ReadHalf, data: Bytes, until: Until) waits {
+    let actual = read_line(mut r, until)
+    if actual != data {
+        fail(std.hex.encode(actual))
+    }
+}
+
+fn eof(mut r: ReadHalf, until: Until) waits {
+    let mut received: Bytes = list.with_capacity(1)
+    if result.unwrap(host.recv_bounded(mut r, mut received, 1, until)) != 0 {
+        fail("unexpected bytes after TLS refusal or before the next transaction")
+    }
+}
+
+fn submitted_data(mut r: ReadHalf, until: Until, quoted: bool) waits {
+    let mut header_seen = false
+    loop {
+        let line = read_line(mut r, until)
+        if quoted && line == b"Content-Transfer-Encoding: quoted-printable\r\n" {
+            header_seen = true
+        }
+        if !quoted && line == b"Content-Transfer-Encoding: 7bit\r\n" {
+            header_seen = true
+        }
+        if line == b"\r\n" {
+            break
+        }
+    }
+    if !header_seen {
+        fail("DATA used the wrong transfer encoding")
+    }
+    if quoted {
+        expect(mut r, b"caf=C3=A9\r\n", until)
+    } else {
+        expect(mut r, b"plain\r\n", until)
+    }
+    expect(mut r, b"..\r\n", until)
+    expect(mut r, b"...\r\n", until)
+    expect(mut r, b".\r\n", until)
+}
+
+fn peer(take work: Peer) waits {
+    let Peer(listener: take accepted_listener, script, until) = take work
+    let mut listener = take accepted_listener
+    let (take socket, _) = result.unwrap(host.accept(mut listener, until))
+    let (take reader, take writer) = net.split(take socket)
+    let mut r = take reader
+    let mut w = take writer
+    if script == Stalled {
+        send_all(mut w, b"220 sl", until)
+        eof(mut r, until)
+        return
+    }
+    send_all(mut w, b"220 submission.test\r\n", until)
+    expect(mut r, b"EHLO client.test\r\n", until)
+    if script == NoTls {
+        send_all(mut w, b"250 submission.test\r\n", until)
+        eof(mut r, until)
+        return
+    }
+    if script != Implicit {
+        send_all(mut w,
+            b"250-submission.test\r\n250-SIZE unknown\r\n250-8BITMIME\r\n250 STARTTLS\r\n", until)
+        expect(mut r, b"STARTTLS\r\n", until)
+        if script == RefusedTls {
+            send_all(mut w, b"454 TLS unavailable\r\n", until)
+            eof(mut r, until)
+            return
+        }
+        send_all(mut w, b"220 begin TLS\r\n", until)
+        expect(mut r, b"EHLO client.test\r\n", until)
+    }
+    if script == ServerSize {
+        send_all(mut w, b"250-submission.test\r\n250 SIZE 100\r\n", until)
+    } else {
+        send_all(mut w, b"250 submission.test\r\n", until)
+    }
+    if script == Partial || script == AllRejected || script == OldExtensions {
+        expect(mut r, b"MAIL FROM:<from@example.net>\r\n", until)
+        send_all(mut w, b"250 sender OK\r\n", until)
+        expect(mut r, b"RCPT TO:<rejected@example.net>\r\n", until)
+        send_all(mut w, b"550 no such user\r\n", until)
+        if script == AllRejected {
+            expect(mut r, b"RSET\r\n", until)
+            send_all(mut w, b"250 reset\r\n", until)
+        } else {
+            expect(mut r, b"RCPT TO:<accepted@example.net>\r\n", until)
+            send_all(mut w, b"251 forwarded\r\n", until)
+            expect(mut r, b"DATA\r\n", until)
+            send_all(mut w, b"354 message follows\r\n", until)
+            submitted_data(mut r, until, script == OldExtensions)
+            send_all(mut w, b"250 queued as fixture\r\n", until)
+        }
+    }
+    expect(mut r, b"QUIT\r\n", until)
+    send_all(mut w, b"221 goodbye\r\n", until)
+    eof(mut r, until)
+}
+
+fn fixture(text: String) -> message.Message {
+    let sender = message.Address(mailbox: smtp.Mailbox(address: "from@example.net"), name: None)
+    message.Message(from: take sender, to: list.new(), cc: list.new(), subject: "Fixture",
+        date_ms: 0, message_id: None, text: Some(clone(text)), html: None, attachments: list.new(),
+        extra: list.new())
+}
+
+fn inserted(good: String, control: String, at: u64) -> String {
+    let mut bad = string.from(string.slice(good, 0, at))
+    string.push(mut bad, control)
+    string.push(mut bad, string.slice(good, at, string.byte_len(good)))
+    take bad
+}
+
+fn expect_injection(result: Result[smtp.Outcome, smtp.Error], field: smtp.Field, at: u64) {
+    match result {
+        Error(Injection(field: actual, at: offset)) if actual == field && offset == at => (),
+        _ => fail("expected field and byte offset before MAIL"),
+    }
+}
+
+fn injection_cases(mut s: live.Session, until: Until) waits {
+    let address = "a@example.net"
+    let good = smtp.Mailbox(address: clone(address))
+    let mut recipients: List[smtp.Mailbox] = list.new()
+    list.push(mut recipients, clone(good))
+    for c in["\r", "\n", "\x00"] {
+        for at in 0u64 .. string.byte_len(address) + 1 {
+            let bad_text = inserted(address, c, at)
+            let bad = smtp.Mailbox(address: clone(bad_text))
+            expect_injection(live.send(mut s, bad, recipients, fixture("plain"), until), From, at)
+            list.push(mut recipients, clone(bad))
+            expect_injection(live.send(mut s, good, recipients, fixture("plain"), until), Recipient,
+                at)
+            list.truncate(mut recipients, 1)
+            let mut msg = fixture("plain")
+            msg.from.mailbox = clone(bad)
+            expect_injection(live.send(mut s, good, recipients, msg, until), From, at)
+            msg.from.mailbox = clone(good)
+            let display = message.Address(mailbox: clone(bad), name: None)
+            list.push(mut msg.to, clone(display))
+            expect_injection(live.send(mut s, good, recipients, msg, until), Recipient, at)
+            list.clear(mut msg.to)
+            list.push(mut msg.cc, take display)
+            expect_injection(live.send(mut s, good, recipients, msg, until), Recipient, at)
+            list.clear(mut msg.cc)
+            msg.subject = clone(bad_text)
+            expect_injection(live.send(mut s, good, recipients, msg, until), HeaderValue, at)
+            msg.subject = string.from("fixture")
+            msg.from.name = Some(clone(bad_text))
+            expect_injection(live.send(mut s, good, recipients, msg, until), HeaderValue, at)
+            msg.from.name = None
+            list.push(mut msg.extra, (clone(bad_text), string.from("fixture")))
+            expect_injection(live.send(mut s, good, recipients, msg, until), HeaderName, at)
+            list.clear(mut msg.extra)
+            list.push(mut msg.extra, (string.from("X-Fixture"), clone(bad_text)))
+            expect_injection(live.send(mut s, good, recipients, msg, until), HeaderValue, at)
+            list.clear(mut msg.extra)
+            msg.message_id = Some(clone(bad_text))
+            expect_injection(live.send(mut s, good, recipients, msg, until), MessageId, at)
+            msg.message_id = None
+            list.push(mut msg.attachments, message.Attachment(filename: clone(bad_text),
+                media_type: "text/plain", data: b""))
+            expect_injection(live.send(mut s, good, recipients, msg, until), Filename, at)
+            list.clear(mut msg.attachments)
+            list.push(mut msg.attachments, message.Attachment(filename: "fixture.txt",
+                media_type: take bad_text, data: b""))
+            expect_injection(live.send(mut s, good, recipients, msg, until), HeaderValue, at)
+        }
+    }
+}
+
+fn client(n: Net, at: Addr, c: Clock, script: Script) waits {
+    let mode: smtp.Security = if script == Implicit {
+        Implicit
+    } else {
+        StartTls
+    }
+    let target = smtp.Target(host: "submission.test", port: at.port, security: mode, trust: System,
+        hello_name: "client.test")
+    let until = At(c, DEADLINE)
+    if script == InvalidInput {
+        for control in["\r", "\n", "\x00"] {
+            for i in 0u64 .. string.byte_len(target.hello_name) + 1 {
+                let mut bad: smtp.Target = clone(target)
+                bad.hello_name = inserted(target.hello_name, control, i)
+                match live.open(n, at, bad, smtp.limits(), until) {
+                    Error(Injection(field: HelloName, at: offset)) if offset == i => (),
+                    _ => fail("invalid EHLO name was not refused before connect"),
+                }
+            }
+        }
+    }
+    let opening = live.open(n, at, target, smtp.limits(), until)
+    if script == NoTls || script == RefusedTls {
+        match take opening {
+            Error(TlsUnavailable) => return,
+            _ => fail("unavailable STARTTLS did not refuse the session"),
+        }
+    }
+    if script == Stalled {
+        match take opening {
+            Error(Net(TimedOut)) if host.mono_ns(c) == DEADLINE => return,
+            _ => fail("partial reply did not time out at the original deadline"),
+        }
+    }
+    let mut s = result.unwrap(take opening)
+    if script == InvalidInput {
+        injection_cases(mut s, until)
+    }
+    if script == ServerSize {
+        let from = smtp.Mailbox(address: "from@example.net")
+        let mut recipients: List[smtp.Mailbox] = list.new()
+        list.push(mut recipients, smtp.Mailbox(address: "accepted@example.net"))
+        match live.send(mut s, from, recipients, fixture("a short body"), until) {
+            Error(TooLarge(limit: 100)) => (),
+            _ => fail("the post-TLS SIZE limit did not apply before MAIL"),
+        }
+    }
+    if script == Partial || script == AllRejected || script == OldExtensions {
+        let mut recipients: List[smtp.Mailbox] = list.new()
+        list.push(mut recipients, smtp.Mailbox(address: "rejected@example.net"))
+        if script != AllRejected {
+            list.push(mut recipients, smtp.Mailbox(address: "accepted@example.net"))
+        }
+        let text = if script == OldExtensions {
+            "café\n.\n.."
+        } else {
+            "plain\n.\n.."
+        }
+        let outcome = live.send(mut s, smtp.Mailbox(address: "from@example.net"), recipients,
+            fixture(text), until)
+        if script == AllRejected {
+            match outcome {
+                Error(Rejected(stage: Rcpt, reply: r)) if r.code == 550 => (),
+                _ => fail("zero accepted did not report the RCPT rejection"),
+            }
+        } else {
+            let result = result.unwrap(take outcome)
+            let accepted = option.unwrap(list.first(result.accepted))
+            let (rejected, reply) = option.unwrap(list.first(result.rejected))
+            if list.len(result.accepted) != 1 || list.len(result.rejected) != 1 ||
+                accepted.address != "accepted@example.net" || rejected.address !=
+                "rejected@example.net" || reply.code != 550 || list.len(reply.lines) != 1 ||
+                reply.lines[0] != b"no such user" || result.queue_text != b"queued as fixture" {
+                fail("recipient acceptance, peer refusal or queue information changed")
+            }
+        }
+    }
+    result.unwrap(live.quit(take s, until))
+}
+
+fn simulate(tasks: Tasks, seed: u64, script: Script) waits {
+    let (initial, clock) = std.sim.world.new(seed, 0, 0)
+    let mut world = take initial
+    let plan = std.sim.world.detach(mut world)
+    let driver = task.spawn(tasks, bytes 65536, take world, drive)
+    let (net, take port) = provide.net(bytes 4096)
+    let link = task.spawn(tasks, bytes 4194304, Link(port: take port, clock: clock,
+        plan: take plan), serve)
+    let (take listener, at) = result.unwrap(host.listen(net, Addr(ip: V4(2130706433), port: 0), 1))
+    let server = task.spawn(tasks, bytes 524288, Peer(listener: take listener, script: script,
+        until: At(clock, DEADLINE + 20)), peer)
+    client(net, at, clock, script)
+    result.unwrap(task.join(take server))
+    result.unwrap(task.join(take link))
+    result.unwrap(task.join(take driver))
+}
+
+fn test_seed(e: Env) -> u64 {
+    match std.sim.world.test_seed(e) {
+        Some(s) => s,
+        None => 0
+    }
+}
+
+@test
+pub fn upgrades_then_ehlos_and_supports_implicit_tls(tasks: Tasks, e: Env) -> Result[(), ()] waits {
+    simulate(tasks, test_seed(e), StartTls)
+    simulate(tasks, test_seed(e), Implicit)
+    Ok(())
+}
+
+@test
+pub fn refuses_downgrade_and_honors_the_original_deadline(tasks: Tasks, e: Env) -> Result[(),
+    ()] waits {
+    simulate(tasks, test_seed(e), NoTls)
+    simulate(tasks, test_seed(e), RefusedTls)
+    simulate(tasks, test_seed(e), Stalled)
+    Ok(())
+}
+
+@test
+pub fn reports_recipient_split_and_resets_if_none_accepted(tasks: Tasks, e: Env) -> Result[(),
+    ()] waits {
+    simulate(tasks, test_seed(e), Partial)
+    simulate(tasks, test_seed(e), AllRejected)
+    Ok(())
+}
+
+@test
+pub fn validates_inputs_and_uses_only_post_tls_extensions(tasks: Tasks, e: Env) -> Result[(),
+    ()] waits {
+    simulate(tasks, test_seed(e), InvalidInput)
+    simulate(tasks, test_seed(e), OldExtensions)
+    simulate(tasks, test_seed(e), ServerSize)
+    Ok(())
+}

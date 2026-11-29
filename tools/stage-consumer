@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+dest=$1
+mkdir -p "$dest"
+packed=$(hirsel pack "$root" --locked --output "$dest/smtp.hpkg")
+read -r _ _ digest <<< "$packed"
+if [[ ! $digest =~ ^sha256:[0-9a-f]{64}$ ]]; then
+    printf '%s\n' "$packed" >&2
+    exit 1
+fi
+sed "s/@SMTP_ROOT@/$digest/" "$root/examples/consumer/hirsel.hcfg.in" > "$dest/hirsel.hcfg"
+cp "$root/examples/consumer/main.hirsel" "$dest/"
+hirsel lock "$dest"

@@ -1,0 +1,59 @@
+@test
+pub fn appends_exact_command_bytes_after_validation() -> Result[(), String] {
+    let mut out = b"prefix:"
+    command.ehlo("mx.example", mut out) ?=> |_| "valid EHLO refused"
+    command.mail(smtp.Mailbox(address: "\"a b\"@example.com"), Some(235), true,
+        mut out) ?=> |_| "valid quoted local part refused"
+    command.rcpt(smtp.Mailbox(address: "a+b@[IPv6:2001:db8::1]"),
+        mut out) ?=> |_| "valid IPv6 literal refused"
+    if out ==
+        b"prefix:EHLO mx.example\r\nMAIL FROM:<\"a b\"@example.com> SIZE=235 BODY=8BITMIME\r\nRCPT TO:<a+b@[IPv6:2001:db8::1]>\r\n" {
+        Ok(())
+    } else {
+        Error(std.hex.encode(out))
+    }
+}
+
+@test
+pub fn invalid_commands_leave_the_destination_bytes_untouched() -> Result[(), String] {
+    let mut out = b"prefix"
+    for control in["\r", "\n", "\x00"] {
+        for at in 0u64 .. 6 {
+            let mut name = string.repeat("a", at)
+            string.push(mut name, control)
+            string.push(mut name, "example.com")
+            match command.ehlo(name, mut out) {
+                Error(Injection(field: HelloName, at: offset)) if offset == at => (),
+                _ => {
+                    return Error("EHLO accepted a forbidden control")
+                },
+            }
+            string.push(mut name, "@example.com")
+            let mailbox = smtp.Mailbox(address: take name)
+            match command.mail(mailbox, None, false, mut out) {
+                Error(Injection(field: From, at: offset)) if offset == at => (),
+                _ => {
+                    return Error("MAIL accepted a forbidden control")
+                },
+            }
+            match command.rcpt(mailbox, mut out) {
+                Error(Injection(field: Recipient, at: offset)) if offset == at => (),
+                _ => {
+                    return Error("RCPT accepted a forbidden control")
+                },
+            }
+        }
+    }
+    for invalid in["a..b@example.com", "a@-example.com", "a@[not-an-ip]", "a<@example.com"] {
+        match command.rcpt(smtp.Mailbox(address: clone(invalid)), mut out) {
+            Error(Injection(field: Recipient, at: _)) => (),
+            _ => {
+                return Error("invalid mailbox grammar was accepted")
+            },
+        }
+    }
+    match command.rcpt(smtp.Mailbox(address: "ñ@example.com"), mut out) {
+        Error(Unsupported(SmtpUtf8)) if out == b"prefix" => Ok(()),
+        _ => Error("an invalid command changed the caller's buffer"),
+    }
+}

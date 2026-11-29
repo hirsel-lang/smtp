@@ -1,0 +1,75 @@
+pub opaque type Parser {
+    limits: smtp.Limits,
+    width: u64,
+    code: u16,
+    expected: Option[u16],
+    continuation: bool,
+    cr: bool,
+    line: Bytes,
+    lines: List[Bytes],
+}
+
+pub type Step: send = Event(smtp.Reply) | NeedMore
+
+pub fn new(limits: smtp.Limits) -> Parser {
+    Parser(limits: limits, width: 0, code: 0, expected: None, continuation: false, cr: false,
+        line: list.new(), lines: list.new())
+}
+
+/// Consumes one reply at most. The caller can reuse the parser after an event.
+pub fn feed(mut p: Parser, input: Bytes, mut at: u64) -> Result[Step, smtp.Error] {
+    while at < list.len(input) {
+        let b = input[at]
+        at += 1
+        if p.width == 0 && list.len(p.lines) >= p.limits.reply_lines_max {
+            return Error(Protocol(ReplyCountLimit))
+        }
+        if p.width >= p.limits.reply_line_max {
+            return Error(Protocol(ReplyLineLimit))
+        }
+        p.width += 1
+        if p.cr {
+            if b != 10 {
+                return Error(Protocol(BareCr))
+            }
+            if p.width < 6 {
+                return Error(Protocol(ReplySeparator))
+            }
+            list.push(mut p.lines, replace(mut p.line, list.new()))
+            let code = p.code
+            p.width = 0
+            p.code = 0
+            p.cr = false
+            if !p.continuation {
+                p.expected = None
+                return Ok(Event(smtp.Reply(code: code, lines: replace(mut p.lines, list.new()))))
+            }
+        } else if b == 10 {
+            return Error(Protocol(BareLf))
+        } else if b == 13 {
+            p.cr = true
+        } else if p.width <= 3 {
+            if !std.int.is_ascii_digit(b) || (p.width == 1 && (b < b'2' || b > b'5')) {
+                return Error(Protocol(ReplyCode))
+            }
+            p.code = p.code * 10 + int.widen(b - b'0')
+            if p.width == 3 {
+                if let Some(c) = p.expected {
+                    if p.code != c {
+                        return Error(Protocol(ReplyCodeMismatch))
+                    }
+                } else {
+                    p.expected = Some(p.code)
+                }
+            }
+        } else if p.width == 4 {
+            if b != b' ' && b != b'-' {
+                return Error(Protocol(ReplySeparator))
+            }
+            p.continuation = b == b'-'
+        } else {
+            list.push(mut p.line, b)
+        }
+    }
+    Ok(NeedMore)
+}

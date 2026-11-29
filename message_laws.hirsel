@@ -1,0 +1,138 @@
+fn example(text: String) -> message.Message {
+    let mut to: List[message.Address] = list.new()
+    list.push(mut to, message.Address(mailbox: smtp.Mailbox(address: "to@example.net"), name: None))
+    message.Message(from: message.Address(mailbox: smtp.Mailbox(address: "from@example.net"),
+        name: Some("Tést")), to: take to, cc: list.new(), subject: "Café", date_ms: 0,
+        message_id: Some("<fixture@example.net>"), text: Some(clone(text)), html: None,
+        attachments: list.new(), extra: list.new())
+}
+
+@test
+pub fn encodes_rfc_headers_and_chooses_the_negotiated_body_encoding() -> Result[(), String] {
+    let m = example("café\n.\rline")
+    let quoted = message.build(m, false, 4096) ?=> |_| "quoted-printable build refused"
+    let eight = message.build(m, true, 4096) ?=> |_| "8BITMIME build refused"
+    let prefix =
+        b"From: =?UTF-8?B?VMOpc3Q=?= <from@example.net>\r\nTo: to@example.net\r\nSubject: =?UTF-8?B?Q2Fmw6k=?=\r\nDate: Thu, 01 Jan 1970 00:00:00 +0000\r\nMessage-ID: <fixture@example.net>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n"
+    let qb = message.wire_bytes(quoted)
+    let eb = message.wire_bytes(eight)
+    if !std.list.starts_with(qb, prefix) || !std.list.starts_with(eb, prefix) {
+        return Error("RFC 2047, Date, Message-ID or MIME headers changed")
+    }
+    let qtail = b"Content-Transfer-Encoding: quoted-printable\r\n\r\ncaf=C3=A9\r\n.\r\nline\r\n"
+    let etail = b"Content-Transfer-Encoding: 8bit\r\n\r\ncaf\xc3\xa9\r\n.\r\nline\r\n"
+    if list.slice(qb, list.len(prefix), list.len(qb)) != qtail || list.slice(eb, list.len(prefix),
+        list.len(eb)) != etail || message.is_eight_bit(quoted) || !message.is_eight_bit(eight) {
+        return Error("negotiated encoding changed contents or emitted noncanonical lines")
+    }
+    match message.build(m, false, list.len(qb) - 1) {
+        Error(TooLarge(limit: n)) if n == list.len(qb) - 1 => Ok(()),
+        _ => Error("accepted an encoded message over its limit"),
+    }
+}
+
+fn dot_roundtrip(raw: Bytes) -> Result[(), String] {
+    let mut src = string.from(".\n..\n")
+    for b in raw {
+        match b % 4 {
+            0 => string.push(mut src, "."),
+            1 => string.push(mut src, "\n"),
+            _ => string.push(mut src, "x"),
+        }
+    }
+    string.push(mut src, "\r\n.")
+    let m = message.build(example(src), false, 65536) ?=> |_| "generated message refused"
+    let mut at: u64 = 0
+    let mut wire: Bytes = list.new()
+    while at < list.len(message.wire_bytes(m)) {
+        message.stuff(m, mut at, mut wire)
+    }
+    list.append(mut wire, b".\r\n")
+    let mut unstuffed: Bytes = list.new()
+    let mut i: u64 = 0
+    while i < list.len(wire) {
+        let Some(cr) = std.list.find_byte(wire, i, list.len(wire), 13) else {
+            return Error("missing CRLF")
+        }
+        if wire[cr + 1] != 10 || cr - i > 999 {
+            return Error("invalid DATA line")
+        }
+        if wire[i] == b'.' {
+            if cr == i + 1 {
+                if cr + 2 == list.len(wire) && unstuffed == message.wire_bytes(m) {
+                    return Ok(())
+                }
+                return Error("early DATA terminator or lost data")
+            }
+            if wire[i + 1] != b'.' {
+                return Error("missing transparency dot")
+            }
+            i += 1
+        }
+        list.append(mut unstuffed, list.slice(wire, i, cr + 2))
+        i = cr + 2
+    }
+    Error("missing DATA terminator")
+}
+
+@test
+pub fn dots_round_trip_without_an_early_data_terminator() -> Result[(), ()] {
+    let mut long_body: Bytes = list.new()
+    for _ in 0u64 .. 3000 {
+        list.append(mut long_body, b"\x00\x01")
+    }
+    dot_roundtrip(long_body) ?=> |_| ()
+    std.prop.check(std.prop.config(), std.prop.bytes_of(0, 512), dot_roundtrip)
+}
+
+@test
+pub fn refuses_header_controls_with_the_original_offset() -> Result[(), String] {
+    for control in["\r", "\n", "\x00"] {
+        for at in 0u64 .. 8 {
+            let mut bad = string.repeat("x", at)
+            string.push(mut bad, control)
+            string.push(mut bad, "rest")
+            let mut m = example("body")
+            m.subject = clone(bad)
+            match message.build(m, true, 4096) {
+                Error(Injection(field: HeaderValue, at: offset)) if offset == at => (),
+                _ => {
+                    return Error("subject did not refuse the original byte offset")
+                },
+            }
+            m.subject = string.from("safe")
+            m.from.name = Some(clone(bad))
+            match message.build(m, true, 4096) {
+                Error(Injection(field: HeaderValue, at: offset)) if offset == at => (),
+                _ => {
+                    return Error("display name did not refuse the original byte offset")
+                },
+            }
+            m.from.name = None
+            list.push(mut m.extra, (clone(bad), string.from("safe")))
+            match message.build(m, true, 4096) {
+                Error(Injection(field: HeaderName, at: offset)) if offset == at => (),
+                _ => {
+                    return Error("header name did not refuse the original byte offset")
+                },
+            }
+            list.clear(mut m.extra)
+            list.push(mut m.extra, (string.from("X-Extra"), clone(bad)))
+            match message.build(m, true, 4096) {
+                Error(Injection(field: HeaderValue, at: offset)) if offset == at => (),
+                _ => {
+                    return Error("header value did not refuse the original byte offset")
+                },
+            }
+            list.clear(mut m.extra)
+            m.message_id = Some(take bad)
+            match message.build(m, true, 4096) {
+                Error(Injection(field: MessageId, at: offset)) if offset == at => (),
+                _ => {
+                    return Error("message ID did not refuse the original byte offset")
+                },
+            }
+        }
+    }
+    Ok(())
+}

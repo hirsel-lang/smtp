@@ -1,0 +1,71 @@
+@test
+pub fn reads_one_reply_at_every_split_and_leaves_the_next_reply() -> Result[(), String] {
+    let wire = b"250-localhost\r\n250-SIZE 4096\r\n250 8BITMIME\r\n220 next\r\n"
+    let mut expected: List[Bytes] = list.new()
+    list.push(mut expected, b"localhost")
+    list.push(mut expected, b"SIZE 4096")
+    list.push(mut expected, b"8BITMIME")
+    let mut next: List[Bytes] = list.new()
+    list.push(mut next, b"next")
+    for split in 0u64 .. 44 {
+        let l = smtp.limits()
+        let mut p = reply.new(l)
+        let prefix = list.slice(wire, 0, split)
+        let mut at: u64 = 0
+        match reply.feed(mut p, prefix, mut at) {
+            Ok(NeedMore) if at == split => (),
+            _ => {
+                return Error("the incomplete prefix was not consumed exactly")
+            },
+        }
+        match reply.feed(mut p, wire, mut at) {
+            Ok(Event(r)) if r.code == 250 && r.lines == expected && at == 44 => (),
+            _ => {
+                return Error("wrong multiline reply or consumed bytes from the next reply")
+            },
+        }
+        match reply.feed(mut p, wire, mut at) {
+            Ok(Event(r)) if r.code == 220 && r.lines == next && at == list.len(wire) => (),
+            _ => {
+                return Error("the parser did not resume at the next reply")
+            },
+        }
+    }
+    let mut drip = reply.new(smtp.limits())
+    for i in 0u64 .. 44 {
+        let mut at: u64 = 0
+        let one = list.slice(wire, i, i + 1)
+        match reply.feed(mut drip, one, mut at) {
+            Ok(NeedMore) if i < 43 && at == 1 => (),
+            Ok(Event(r)) if i == 43 && at == 1 && r.code == 250 && r.lines == expected => (),
+            _ => {
+                return Error("one-byte delivery changed reply parsing")
+            },
+        }
+    }
+    Ok(())
+}
+
+fn refuses(wire: Bytes, limits: smtp.Limits, why: smtp.Violation, at_wanted: u64) -> Result[(),
+    String] {
+    let mut p = reply.new(limits)
+    let mut at: u64 = 0
+    match reply.feed(mut p, wire, mut at) {
+        Error(Protocol(got)) if got == why && at == at_wanted => Ok(()),
+        _ => Error(std.hex.encode(wire)),
+    }
+}
+
+@test
+pub fn refuses_invalid_reply_framing_at_the_first_offending_byte() -> Result[(), String] {
+    let mut limits = smtp.limits()
+    refuses(b"250-X\r\n251 y\r\n", limits, ReplyCodeMismatch, 10)?
+    refuses(b"250 a\n", limits, BareLf, 6)?
+    refuses(b"250 a\rX", limits, BareCr, 7)?
+    refuses(b"600 x\r\n", limits, ReplyCode, 1)?
+    refuses(b"250:x\r\n", limits, ReplySeparator, 4)?
+    limits.reply_line_max = 6
+    refuses(b"250 a\r\n", limits, ReplyLineLimit, 7)?
+    limits.reply_lines_max = 1
+    refuses(b"250-\r\n250 \r\n", limits, ReplyCountLimit, 7)
+}
