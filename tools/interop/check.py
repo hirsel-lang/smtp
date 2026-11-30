@@ -88,7 +88,8 @@ class Credentials:
             and auth_data.password == PASSWORD.encode("ascii")
         )
         self.attempts.put((mechanism, accepted))
-        return AuthResult(success=accepted)
+        # Unhandled, so that aiosmtpd answers a refusal with its own 535.
+        return AuthResult(success=accepted, handled=False)
 
 
 def live_server(stack, context, implicit=False):
