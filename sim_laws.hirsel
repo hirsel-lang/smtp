@@ -1,5 +1,6 @@
 type Script: key + send = StartTls | Implicit | NoTls | RefusedTls | Stalled | Partial | AllRejected
-    | InvalidInput | OldExtensions | ServerSize
+    | InvalidInput | OldExtensions | ServerSize | AuthPlain | AuthLogin | AuthRejected
+    | AuthStripped
 
 type Link: send {
     port: Served[NetOp],
@@ -10,24 +11,27 @@ type Link: send {
 type Peer: send {
     listener: Listener,
     script: Script,
+    clock: Clock,
     until: Until,
 }
 
 const DEADLINE: u64 = 1000
+
+const QUIET: u64 = 200
 
 fn drive(take initial: std.sim.world.World) waits {
     let mut world = take initial
     std.sim.world.run(mut world)
 }
 
-fn serve(take link: Link) waits {
+fn serve(take link: Link) -> u64 waits {
     let Link(port: take port, clock, plan: take initial) = take link
     let mut plan = take initial
     let mut net = std.sim.net.new(std.sim.net.Config(queue_bytes: 64, fragment_bytes: 8,
         latency_ns: 1))
     std.sim.net.handshake_as(mut net, string.from("submission.test"), Ok(Handshake(protocol: None,
         peer: (0, 0, 0, 0))))
-    let _ = std.sim.net.serve(net, mut plan, clock, take port)
+    std.sim.net.serve(net, mut plan, clock, take port)
 }
 
 fn send_all(mut w: WriteHalf, data: Bytes, until: Until) waits {
@@ -69,6 +73,15 @@ fn eof(mut r: ReadHalf, until: Until) waits {
     }
 }
 
+/// Waits while the session sends its opaque message, which must put no byte on the stream.
+fn quiet(mut r: ReadHalf, c: Clock) waits {
+    let mut received: Bytes = list.with_capacity(1)
+    match host.recv_bounded(mut r, mut received, 1, At(c, host.mono_ns(c) + QUIET)) {
+        Error(TimedOut) => (),
+        _ => fail("a credential message reached the peer in program-visible bytes"),
+    }
+}
+
 fn submitted_data(mut r: ReadHalf, until: Until, quoted: bool) waits {
     let mut header_seen = false
     loop {
@@ -97,7 +110,7 @@ fn submitted_data(mut r: ReadHalf, until: Until, quoted: bool) waits {
 }
 
 fn peer(take work: Peer) waits {
-    let Peer(listener: take accepted_listener, script, until) = take work
+    let Peer(listener: take accepted_listener, script, clock, until) = take work
     let mut listener = take accepted_listener
     let (take socket, _) = result.unwrap(host.accept(mut listener, until))
     let (take reader, take writer) = net.split(take socket)
@@ -116,8 +129,14 @@ fn peer(take work: Peer) waits {
         return
     }
     if script != Implicit {
-        send_all(mut w,
-            b"250-submission.test\r\n250-SIZE unknown\r\n250-8BITMIME\r\n250 STARTTLS\r\n", until)
+        if script == AuthStripped {
+            send_all(mut w, b"250-submission.test\r\n250-AUTH PLAIN LOGIN\r\n250 STARTTLS\r\n",
+                until)
+        } else {
+            send_all(mut w,
+                b"250-submission.test\r\n250-SIZE unknown\r\n250-8BITMIME\r\n250 STARTTLS\r\n",
+                until)
+        }
         expect(mut r, b"STARTTLS\r\n", until)
         if script == RefusedTls {
             send_all(mut w, b"454 TLS unavailable\r\n", until)
@@ -127,7 +146,27 @@ fn peer(take work: Peer) waits {
         send_all(mut w, b"220 begin TLS\r\n", until)
         expect(mut r, b"EHLO client.test\r\n", until)
     }
-    if script == ServerSize {
+    if script == AuthStripped {
+        send_all(mut w, b"250-submission.test\r\n250 AUTH LOGIN\r\n", until)
+        eof(mut r, until)
+        return
+    }
+    if script == AuthPlain || script == AuthLogin || script == AuthRejected {
+        send_all(mut w, b"250-submission.test\r\n250 AUTH PLAIN LOGIN\r\n", until)
+        if script == AuthLogin {
+            expect(mut r, b"AUTH LOGIN\r\n", until)
+            send_all(mut w, b"334 VXNlcm5hbWU6\r\n", until)
+            expect(mut r, b"dGlt\r\n", until)
+            send_all(mut w, b"334 UGFzc3dvcmQ6\r\n", until)
+        }
+        quiet(mut r, clock)
+        if script == AuthRejected {
+            send_all(mut w, b"535 5.7.8 credentials invalid\r\n", until)
+            eof(mut r, until)
+            return
+        }
+        send_all(mut w, b"235 2.7.0 accepted\r\n", until)
+    } else if script == ServerSize {
         send_all(mut w, b"250-submission.test\r\n250 SIZE 100\r\n", until)
     } else {
         send_all(mut w, b"250 submission.test\r\n", until)
@@ -226,6 +265,21 @@ fn injection_cases(mut s: live.Session, until: Until) waits {
     }
 }
 
+fn password() -> Secret {
+    result.unwrap(secret.seal(b"tanstaaftanstaaf", "tls_send(submission.test)"))
+}
+
+fn credentials(script: Script) -> smtp.Auth {
+    if script == AuthLogin {
+        return Login(user: "tim", password: password())
+    }
+    if script == AuthPlain || script == AuthRejected || script == AuthStripped || script == NoTls ||
+        script == RefusedTls {
+        return Plain(user: "tim", password: password())
+    }
+    None
+}
+
 fn client(n: Net, at: Addr, c: Clock, script: Script) waits {
     let mode: smtp.Security = if script == Implicit {
         Implicit
@@ -240,14 +294,37 @@ fn client(n: Net, at: Addr, c: Clock, script: Script) waits {
             for i in 0u64 .. string.byte_len(target.hello_name) + 1 {
                 let mut bad: smtp.Target = clone(target)
                 bad.hello_name = inserted(target.hello_name, control, i)
-                match live.open(n, at, bad, smtp.limits(), until) {
+                match live.open(n, at, bad, None, smtp.limits(), until) {
                     Error(Injection(field: HelloName, at: offset)) if offset == i => (),
                     _ => fail("invalid EHLO name was not refused before connect"),
                 }
             }
+            for i in 0u64 .. 4 {
+                let user = inserted("tim", control, i)
+                let plain: smtp.Auth = Plain(user: clone(user), password: password())
+                let login: smtp.Auth = Login(user: take user, password: password())
+                for auth in[take plain, take login] {
+                    match live.open(n, at, target, auth, smtp.limits(), until) {
+                        Error(Injection(field: User, at: offset)) if offset == i => (),
+                        _ => fail("invalid user name was not refused before connect"),
+                    }
+                }
+            }
         }
     }
-    let opening = live.open(n, at, target, smtp.limits(), until)
+    let opening = live.open(n, at, target, credentials(script), smtp.limits(), until)
+    if script == AuthStripped {
+        match take opening {
+            Error(AuthUnavailable) => return,
+            _ => fail("a mechanism advertised only before TLS was honoured"),
+        }
+    }
+    if script == AuthRejected {
+        match take opening {
+            Error(Rejected(stage: Auth, reply: r)) if r.code == 535 => return,
+            _ => fail("a refused credential was not reported as an AUTH rejection"),
+        }
+    }
     if script == NoTls || script == RefusedTls {
         match take opening {
             Error(TlsUnavailable) => return,
@@ -306,7 +383,8 @@ fn client(n: Net, at: Addr, c: Clock, script: Script) waits {
     result.unwrap(live.quit(take s, until))
 }
 
-fn simulate(tasks: Tasks, seed: u64, script: Script) waits {
+/// Returns the number of opaque secret messages the simulated network accepted.
+fn simulate(tasks: Tasks, seed: u64, script: Script) -> u64 waits {
     let (initial, clock) = std.sim.world.new(seed, 0, 0)
     let mut world = take initial
     let plan = std.sim.world.detach(mut world)
@@ -316,11 +394,18 @@ fn simulate(tasks: Tasks, seed: u64, script: Script) waits {
         plan: take plan), serve)
     let (take listener, at) = result.unwrap(host.listen(net, Addr(ip: V4(2130706433), port: 0), 1))
     let server = task.spawn(tasks, bytes 524288, Peer(listener: take listener, script: script,
-        until: At(clock, DEADLINE + 20)), peer)
+        clock: clock, until: At(clock, DEADLINE + 20)), peer)
     client(net, at, clock, script)
     result.unwrap(task.join(take server))
-    result.unwrap(task.join(take link))
+    let sends = result.unwrap(task.join(take link))
     result.unwrap(task.join(take driver))
+    sends
+}
+
+fn expect_opaque(tasks: Tasks, e: Env, script: Script, sends: u64) waits {
+    if simulate(tasks, test_seed(e), script) != sends {
+        fail("the session sent a different number of opaque secret messages")
+    }
 }
 
 fn test_seed(e: Env) -> u64 {
@@ -332,33 +417,43 @@ fn test_seed(e: Env) -> u64 {
 
 @test
 pub fn upgrades_then_ehlos_and_supports_implicit_tls(tasks: Tasks, e: Env) -> Result[(), ()] waits {
-    simulate(tasks, test_seed(e), StartTls)
-    simulate(tasks, test_seed(e), Implicit)
+    let _ = simulate(tasks, test_seed(e), StartTls)
+    let _ = simulate(tasks, test_seed(e), Implicit)
     Ok(())
 }
 
 @test
 pub fn refuses_downgrade_and_honors_the_original_deadline(tasks: Tasks, e: Env) -> Result[(),
     ()] waits {
-    simulate(tasks, test_seed(e), NoTls)
-    simulate(tasks, test_seed(e), RefusedTls)
-    simulate(tasks, test_seed(e), Stalled)
+    expect_opaque(tasks, e, NoTls, 0)
+    expect_opaque(tasks, e, RefusedTls, 0)
+    let _ = simulate(tasks, test_seed(e), Stalled)
     Ok(())
 }
 
 @test
 pub fn reports_recipient_split_and_resets_if_none_accepted(tasks: Tasks, e: Env) -> Result[(),
     ()] waits {
-    simulate(tasks, test_seed(e), Partial)
-    simulate(tasks, test_seed(e), AllRejected)
+    let _ = simulate(tasks, test_seed(e), Partial)
+    let _ = simulate(tasks, test_seed(e), AllRejected)
     Ok(())
 }
 
 @test
 pub fn validates_inputs_and_uses_only_post_tls_extensions(tasks: Tasks, e: Env) -> Result[(),
     ()] waits {
-    simulate(tasks, test_seed(e), InvalidInput)
-    simulate(tasks, test_seed(e), OldExtensions)
-    simulate(tasks, test_seed(e), ServerSize)
+    let _ = simulate(tasks, test_seed(e), InvalidInput)
+    let _ = simulate(tasks, test_seed(e), OldExtensions)
+    let _ = simulate(tasks, test_seed(e), ServerSize)
+    Ok(())
+}
+
+@test
+pub fn authenticates_only_after_tls_and_keeps_the_credential_opaque(tasks: Tasks, e: Env) -> Result[
+    (), ()] waits {
+    expect_opaque(tasks, e, AuthPlain, 1)
+    expect_opaque(tasks, e, AuthLogin, 1)
+    expect_opaque(tasks, e, AuthRejected, 1)
+    expect_opaque(tasks, e, AuthStripped, 0)
     Ok(())
 }

@@ -2,14 +2,17 @@ import json
 import sys
 
 PURE = {
-    "command/atext", "command/data", "command/ehlo", "command/mail", "command/quit", "command/rcpt",
-    "command/reset", "command/starttls", "command/validate_mailbox",
+    "command/atext", "command/auth_login", "command/auth_login_password",
+    "command/auth_login_user", "command/auth_plain", "command/data", "command/ehlo", "command/mail",
+    "command/quit", "command/rcpt", "command/reset", "command/starttls",
+    "command/validate_mailbox", "command/validate_user",
     "message/build", "message/is_eight_bit", "message/stuff", "message/wire_bytes",
     "reply/feed", "reply/new", "smtp/limits",
 }
 EXPECTED = {
     **dict.fromkeys(PURE, []),
-    **dict.fromkeys(("live/open", "live/quit", "live/reset", "live/send"), ["Net"]),
+    **dict.fromkeys(("live/quit", "live/reset", "live/send"), ["Net"]),
+    "live/open": ["Net", "Secret"],
     "message/date_now": ["Clock"],
 }
 
@@ -20,7 +23,7 @@ if len(packages) != 1 or packages[0]["id"] != "hirsel.ai/smtp@1":
     raise SystemExit("expected exactly the packed SMTP dependency")
 
 card = packages[0]["card"]
-if sorted(card["verdict"]) != ["Clock", "Net"]:
+if sorted(card["verdict"]) != ["Clock", "Net", "Secret"]:
     raise SystemExit(f"unexpected SMTP package verdict {card['verdict']}")
 reached = card["reached"]
 if reached.keys() != EXPECTED.keys():

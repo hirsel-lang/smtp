@@ -14,9 +14,14 @@ from email.parser import BytesParser
 from pathlib import Path
 
 from aiosmtpd.controller import Controller
+from aiosmtpd.smtp import AuthResult, LoginPassword
 
 HOST = "127.0.0.1"
 NAME = "submission.test"
+# Test-only credentials for the loopback peers below.
+USER = b"tim"
+PASSWORD = 'correct "horse" \\ battery+/= staple'
+WRONG_PASSWORD = "incorrect horse"
 
 
 def certificates(work):
@@ -72,17 +77,34 @@ class Delivery:
         return "250 queued as fixture"
 
 
+class Credentials:
+    def __init__(self):
+        self.attempts = queue.Queue()
+
+    def __call__(self, server, session, envelope, mechanism, auth_data):
+        accepted = (
+            isinstance(auth_data, LoginPassword)
+            and auth_data.login == USER
+            and auth_data.password == PASSWORD.encode("ascii")
+        )
+        self.attempts.put((mechanism, accepted))
+        return AuthResult(success=accepted)
+
+
 def live_server(stack, context, implicit=False):
     with listen() as reservation:
         port = reservation.getsockname()[1]
     handler = Delivery()
-    options = {"ssl_context": context} if implicit else {
+    credentials = Credentials()
+    # aiosmtpd tracks only STARTTLS, so the implicit listener cannot require it for AUTH.
+    options = {"ssl_context": context, "auth_require_tls": False} if implicit else {
         "tls_context": context, "require_starttls": True
     }
-    server = Controller(handler, hostname=HOST, port=port, decode_data=False, **options)
+    server = Controller(handler, hostname=HOST, port=port, decode_data=False,
+                        authenticator=credentials, auth_required=True, **options)
     server.start()
     stack.callback(server.stop)
-    return server.port, handler.inbox
+    return server.port, handler.inbox, credentials.attempts
 
 
 def verify_mime(wire, eight_bit):
@@ -153,8 +175,8 @@ def main(package, work):
     context.load_cert_chain(work / "leaf.pem", work / "leaf.key")
     binary = work / "submit"
     with ExitStack() as stack:
-        starttls_port, starttls_inbox = live_server(stack, context)
-        implicit_port, implicit_inbox = live_server(stack, context, implicit=True)
+        starttls_port, starttls_inbox, starttls_auth = live_server(stack, context)
+        implicit_port, implicit_inbox, implicit_auth = live_server(stack, context, implicit=True)
         buffered_peer = stack.enter_context(listen())
         unread_peer = stack.enter_context(listen())
         ports = [starttls_port, implicit_port, buffered_peer.getsockname()[1],
@@ -165,12 +187,16 @@ def main(package, work):
         subprocess.run(
             ["hirsel", "build", str(package), "--locked", "--set", "build.root_limit=67108864",
              "--grant", "Net=" + ";".join(connect + tls), "--grant", "Clock",
-             "--grant", "Stdout", "-o", str(binary)],
+             "--grant", "Stdout",
+             "--grant", f"Secret:password=env:SMTP_INTEROP_PASSWORD to {NAME}",
+             "--grant", f"Secret:wrong=env:SMTP_INTEROP_WRONG_PASSWORD to {NAME}",
+             "-o", str(binary)],
             check=True,
         )
+        secrets = {"SMTP_INTEROP_PASSWORD": PASSWORD, "SMTP_INTEROP_WRONG_PASSWORD": WRONG_PASSWORD}
 
         def run(*args):
-            proc = subprocess.run([binary, *args], capture_output=True, timeout=15)
+            proc = subprocess.run([binary, *args], capture_output=True, timeout=15, env=secrets)
             if proc.returncode != 0:
                 raise AssertionError(f"{args[0]} exited {proc.returncode}: {proc.stderr!r}")
             return proc.stdout
@@ -178,15 +204,21 @@ def main(package, work):
         seven = run("emit-7bit")
         eight = run("emit-8bit")
         assert verify_mime(seven, False) == verify_mime(eight, True)
-        for mode, port, inbox in [
-            ("starttls", starttls_port, starttls_inbox),
-            ("implicit", implicit_port, implicit_inbox),
+        for mode, mechanism, port, inbox, attempts in [
+            ("starttls-plain", "PLAIN", starttls_port, starttls_inbox, starttls_auth),
+            ("starttls-login", "LOGIN", starttls_port, starttls_inbox, starttls_auth),
+            ("implicit-plain", "PLAIN", implicit_port, implicit_inbox, implicit_auth),
+            ("implicit-login", "LOGIN", implicit_port, implicit_inbox, implicit_auth),
         ]:
             run(mode, str(port), pem)
+            assert attempts.get(timeout=1) == (mechanism, True), f"{mode} did not authenticate"
             sender, recipients, opts, received = inbox.get(timeout=1)
             assert (sender, recipients) == ("from@example.net", ["to@example.net"])
             assert opts == [f"SIZE={len(eight)}", "BODY=8BITMIME"], opts
             assert received == eight, f"{mode} changed MIME bytes after dot unstuffing"
+        run("wrong-password", str(starttls_port), pem)
+        assert starttls_auth.get(timeout=1) == ("PLAIN", False)
+        assert starttls_inbox.empty() and starttls_auth.empty()
         for mode, sock in [("buffered-refusal", buffered_peer), ("unread-refusal", unread_peer)]:
             result = queue.Queue()
             thread = threading.Thread(target=refusal_peer,
@@ -199,7 +231,7 @@ def main(package, work):
             outcome = result.get(timeout=1)
             if outcome is not None:
                 raise outcome
-    print("MIME parse, STARTTLS, implicit TLS, and unsolicited-byte refusals passed")
+    print("MIME parse, STARTTLS, implicit TLS, AUTH PLAIN and LOGIN, and refusals passed")
 
 
 if __name__ == "__main__":

@@ -6,6 +6,6 @@ pkg_v1.Package(
     dependencies: [
         ("std", Toolchain(package: "std", major: 1, authority: [])),
         ("smtp", Published(package: "hirsel.ai/smtp", major: 1, root: "@SMTP_ROOT@",
-            locator: Archive("smtp.hpkg"), authority: [Net, Clock])),
+            locator: Archive("smtp.hpkg"), authority: [Net, Clock, Secret])),
     ],
 )

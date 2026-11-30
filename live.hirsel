@@ -4,6 +4,8 @@ type Extensions {
     eight_bit: bool,
     size: bool,
     maximum: Option[u64],
+    plain: bool,
+    login: bool,
 }
 
 type Stream {
@@ -86,6 +88,15 @@ fn issue(mut s: Stream, l: smtp.Limits, b: Bytes, until: Until) -> Result[smtp.R
     read_reply(mut s, l, until)
 }
 
+fn issue_secret(mut s: Stream, l: smtp.Limits, b: Bytes, secrets: List[Secret], marks: List[u64],
+    until: Until) -> Result[smtp.Reply, smtp.Error] waits {
+    if s.at != list.len(s.buffered) {
+        return Error(Protocol(UnexpectedReply))
+    }
+    tls.send_secret(mut s.writer, b, secrets, marks, until) ?=> |e| Net(e)
+    read_reply(mut s, l, until)
+}
+
 fn require(take answer: smtp.Reply, code: u16, stage: smtp.Stage) -> Result[smtp.Reply,
     smtp.Error] {
     if answer.code == code {
@@ -124,14 +135,41 @@ fn offers_starttls(r: smtp.Reply) -> bool {
     false
 }
 
+fn mechanisms(line: Bytes, from: u64, mut ext: Extensions) {
+    let n = list.len(line)
+    let mut start = from
+    while start < n {
+        if line[start] == 32 || line[start] == 9 {
+            start += 1
+            continue
+        }
+        let end = match std.list.find_byte2(line, start, n, 32, 9) {
+            Some(at) => at,
+            None => n,
+        }
+        let name = list.slice(line, start, end)
+        if extension_is(name, end - start, b"plain") {
+            ext.plain = true
+        }
+        if extension_is(name, end - start, b"login") {
+            ext.login = true
+        }
+        start = end
+    }
+}
+
 fn advertised(r: smtp.Reply) -> Result[Extensions, smtp.Error] {
-    let mut ext = Extensions(eight_bit: false, size: false, maximum: None)
+    let mut ext = Extensions(eight_bit: false, size: false, maximum: None, plain: false,
+        login: false)
     for i in 1u64 .. list.len(r.lines) {
         let line = r.lines[i]
         let n = list.len(line)
         let word = extension_end(line)
         if extension_is(line, word, b"8bitmime") {
             ext.eight_bit = true
+        }
+        if extension_is(line, word, b"auth") {
+            mechanisms(line, word, mut ext)
         }
         if extension_is(line, word, b"size") {
             ext.size = true
@@ -190,11 +228,63 @@ fn request_upgrade(take socket: Socket, l: smtp.Limits, hello: Bytes, until: Unt
     }
 }
 
+fn destination(take b: Bytes, name: String) -> Result[Secret, smtp.Error] {
+    let mut uses = string.from("tls_send(")
+    string.push(mut uses, name)
+    string.push(mut uses, ")")
+    match secret.seal(take b, uses) {
+        Ok(take sealed) => Ok(take sealed),
+        Error((Capacity(_), _)) => Error(NoCapacity),
+        Error((Invalid, _)) => Error(Net(Denied)),
+    }
+}
+
+fn authenticate(mut s: Stream, l: smtp.Limits, name: String, ext: Extensions, auth: smtp.Auth,
+    until: Until) -> Result[(), smtp.Error] waits {
+    let mut request: Bytes = list.new()
+    let mut marks: List[u64] = list.new()
+    let mut secrets: List[Secret] = list.new()
+    match auth {
+        None => return Ok(()),
+        Plain(user, password) => {
+            if !ext.plain {
+                return Error(AuthUnavailable)
+            }
+            let mut prefix: Bytes = list.new()
+            command.auth_plain(user, mut request, mut prefix, mut marks)?
+            list.push(mut secrets, destination(take prefix, name)?)
+            list.push(mut secrets, secret.share(password))
+        },
+        Login(user, password) => {
+            if !ext.login {
+                return Error(AuthUnavailable)
+            }
+            command.auth_login(mut request)
+            let _ = require(issue(mut s, l, request, until)?, 334, Auth)?
+            list.clear(mut request)
+            command.auth_login_user(user, mut request)?
+            let _ = require(issue(mut s, l, request, until)?, 334, Auth)?
+            list.clear(mut request)
+            command.auth_login_password(mut request, mut marks)
+            list.push(mut secrets, secret.share(password))
+        },
+    }
+    let _ = require(issue_secret(mut s, l, request, secrets, marks, until)?, 235, Auth)?
+    Ok(())
+}
+
 /// Uses a caller-resolved address and verifies TLS against the configured hostname.
-pub fn open(n: Net, at: Addr, target: smtp.Target, limits: smtp.Limits, until: Until) -> Result[
-    Session, smtp.Error] waits {
+/// Authentication runs after the EHLO that follows the TLS handshake, with a mechanism
+/// that reply advertises, or the result is `AuthUnavailable`.
+pub fn open(n: Net, at: Addr, target: smtp.Target, auth: smtp.Auth, limits: smtp.Limits,
+    until: Until) -> Result[Session, smtp.Error] waits {
     let mut hello: Bytes = list.new()
     command.ehlo(target.hello_name, mut hello)?
+    match auth {
+        None => (),
+        Plain(user, ..) => command.validate_user(user)?,
+        Login(user, ..) => command.validate_user(user)?,
+    }
     if target.port != at.port {
         return Error(Protocol(AddressPort))
     }
@@ -213,6 +303,7 @@ pub fn open(n: Net, at: Addr, target: smtp.Target, limits: smtp.Limits, until: U
     }
     let after = ehlo(mut secured, limits, hello, until)?
     let ext = advertised(after)?
+    authenticate(mut secured, limits, target.host, ext, auth, until)?
     match Session(stream: take secured, limits: limits, extensions: ext, state: Idle) {
         Ok(take session) => Ok(take session),
         Error(_) => Error(NoCapacity),

@@ -18,6 +18,60 @@ pub fn ehlo(name: String, mut out: Bytes) -> Result[(), smtp.Error] {
     Ok(())
 }
 
+/// Refuses a user name that is empty, longer than the RFC 4616 limit, or not visible ASCII.
+pub fn validate_user(user: String) -> Result[(), smtp.Error] {
+    let b = string.as_bytes(user)
+    if list.len(b) == 0 {
+        return Error(invalid(User, 0))
+    }
+    for i in 0u64 .. list.len(b) {
+        if b[i] <= 32 || b[i] >= 127 || i >= 255 {
+            return Error(invalid(User, i))
+        }
+    }
+    Ok(())
+}
+
+/// Appends `AUTH PLAIN` without its response, the public part of the RFC 4616 message to
+/// `prefix`, and the `tls.send_secret` group that encodes the sealed prefix and the password
+/// as one base64 run. The prefix is `secrets[0]` and the password `secrets[1]`.
+pub fn auth_plain(user: String, mut wire: Bytes, mut prefix: Bytes, mut marks: List[u64]) -> Result[
+    (), smtp.Error] {
+    validate_user(user)?
+    list.append(mut wire, b"AUTH PLAIN ")
+    list.push(mut marks, list.len(wire))
+    list.push(mut marks, 4)
+    list.push(mut marks, 0)
+    list.push(mut marks, 2)
+    list.append(mut wire, b"\r\n")
+    list.push(mut prefix, 0)
+    list.append(mut prefix, string.as_bytes(user))
+    list.push(mut prefix, 0)
+    Ok(())
+}
+
+pub fn auth_login(mut out: Bytes) {
+    list.append(mut out, b"AUTH LOGIN\r\n")
+}
+
+/// Appends the answer to the first LOGIN challenge.
+pub fn auth_login_user(user: String, mut out: Bytes) -> Result[(), smtp.Error] {
+    validate_user(user)?
+    std.base64.encode(string.as_bytes(user), mut out)
+    list.append(mut out, b"\r\n")
+    Ok(())
+}
+
+/// Appends the answer to the second LOGIN challenge without the password, and the
+/// `tls.send_secret` group that encodes `secrets[0]` as base64.
+pub fn auth_login_password(mut wire: Bytes, mut marks: List[u64]) {
+    list.push(mut marks, list.len(wire))
+    list.push(mut marks, 4)
+    list.push(mut marks, 0)
+    list.push(mut marks, 1)
+    list.append(mut wire, b"\r\n")
+}
+
 fn alnum(b: u8) -> bool {
     std.int.is_ascii_alpha(b) || std.int.is_ascii_digit(b)
 }

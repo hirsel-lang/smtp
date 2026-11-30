@@ -57,3 +57,61 @@ pub fn invalid_commands_leave_the_destination_bytes_untouched() -> Result[(), St
         _ => Error("an invalid command changed the caller's buffer"),
     }
 }
+
+/// The message TLS-5 builds for base64 groups, with the secrets in the clear.
+fn message(wire: Bytes, secrets: List[Bytes], marks: List[u64]) -> Result[Bytes, String] {
+    let mut out: Bytes = list.new()
+    let mut from: u64 = 0
+    let mut group: u64 = 0
+    while group < list.len(marks) {
+        if marks[group + 1] != 4 {
+            return Error("an AUTH insertion is not a base64 run")
+        }
+        list.append(mut out, list.slice(wire, from, marks[group]))
+        from = marks[group]
+        let mut run: Bytes = list.new()
+        for i in marks[group + 2] .. marks[group + 2] + marks[group + 3] {
+            list.append(mut run, secrets[i])
+        }
+        std.base64.encode(run, mut out)
+        group += 4
+    }
+    list.append(mut out, list.slice(wire, from, list.len(wire)))
+    Ok(take out)
+}
+
+/// The PLAIN command, the LOGIN user answer and the LOGIN password answer, one per line.
+fn auth_messages(user: String, password: Bytes) -> Result[Bytes, String] {
+    let mut sent: Bytes = list.new()
+    let mut wire: Bytes = list.new()
+    let mut prefix: Bytes = list.new()
+    let mut marks: List[u64] = list.new()
+    command.auth_plain(user, mut wire, mut prefix, mut marks) ?=> |_| "valid user refused"
+    let mut secrets: List[Bytes] = list.new()
+    list.push(mut secrets, take prefix)
+    list.push(mut secrets, clone(password))
+    list.append(mut sent, message(wire, secrets, marks)?)
+    list.clear(mut wire)
+    command.auth_login_user(user, mut wire) ?=> |_| "valid user refused"
+    list.append(mut sent, wire)
+    list.clear(mut wire)
+    list.clear(mut marks)
+    list.clear(mut secrets)
+    command.auth_login_password(mut wire, mut marks)
+    list.push(mut secrets, clone(password))
+    list.append(mut sent, message(wire, secrets, marks)?)
+    Ok(take sent)
+}
+
+@test
+pub fn auth_messages_match_hand_derived_rfc_4616_vectors() -> Result[(), String] {
+    let first = auth_messages("tim", b"tanstaaftanstaaf")?
+    if first != b"AUTH PLAIN AHRpbQB0YW5zdGFhZnRhbnN0YWFm\r\ndGlt\r\ndGFuc3RhYWZ0YW5zdGFhZg==\r\n" {
+        return Error(std.hex.encode(first))
+    }
+    let padded = auth_messages("ab", b"c")?
+    if padded != b"AUTH PLAIN AGFiAGM=\r\nYWI=\r\nYw==\r\n" {
+        return Error(std.hex.encode(padded))
+    }
+    Ok(())
+}

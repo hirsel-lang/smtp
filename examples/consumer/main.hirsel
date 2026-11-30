@@ -24,7 +24,21 @@ fn exit_error(status: u8) -> Exit {
     Exit(status: status)
 }
 
-pub fn main(argv: Args, n: Net, c: Clock, out: Stdout) -> Result[(), Exit] waits {
+fn credentials(mode: String, password: Secret, wrong: Secret) -> smtp.Auth {
+    if mode == "starttls-login" || mode == "implicit-login" {
+        return Login(user: "tim", password: secret.share(password))
+    }
+    if mode == "starttls-plain" || mode == "implicit-plain" {
+        return Plain(user: "tim", password: secret.share(password))
+    }
+    if mode == "wrong-password" {
+        return Plain(user: "tim", password: secret.share(wrong))
+    }
+    None
+}
+
+pub fn main(argv: Args, n: Net, c: Clock, out: Stdout, password: Secret, wrong: Secret) -> Result[
+    (), Exit] waits {
     let Some(mode) = args.get(argv, 0) else {
         return Error(exit_error(2))
     }
@@ -47,7 +61,7 @@ pub fn main(argv: Args, n: Net, c: Clock, out: Stdout) -> Result[(), Exit] waits
     let Some(pem) = args.get(argv, 2) else {
         return Error(exit_error(2))
     }
-    let security: smtp.Security = if mode == "implicit" {
+    let security: smtp.Security = if mode == "implicit-plain" || mode == "implicit-login" {
         Implicit
     } else {
         StartTls
@@ -55,7 +69,14 @@ pub fn main(argv: Args, n: Net, c: Clock, out: Stdout) -> Result[(), Exit] waits
     let target = smtp.Target(host: "submission.test", port: port, security: security, trust: Roots(
         clone(string.as_bytes(pem))), hello_name: "client.test")
     let until = At(c, std.clock.deadline_after_ms(host.mono_ns(c), 10000))
-    let opened = smtp.live.open(n, Addr(ip: V4(2130706433), port: port), target, l, until)
+    let opened = smtp.live.open(n, Addr(ip: V4(2130706433), port: port), target, credentials(mode,
+        password, wrong), l, until)
+    if mode == "wrong-password" {
+        return match take opened {
+            Error(Rejected(stage: Auth, reply: r)) if r.code == 535 => Ok(()),
+            _ => Error(exit_error(12)),
+        }
+    }
     if mode == "buffered-refusal" {
         return match take opened {
             Error(Protocol(BytesBeforeTls)) => Ok(()),
