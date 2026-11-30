@@ -19,7 +19,7 @@ EXPECTED = {
 with open(sys.argv[1], encoding="utf-8") as source:
     document = json.load(source)
 packages = document["packages"]
-if len(packages) != 1 or packages[0]["id"] != "hirsel.ai/smtp@1":
+if len(packages) != 1 or packages[0]["id"] != "hirsel.ai/smtp@2":
     raise SystemExit("expected exactly the packed SMTP dependency")
 
 card = packages[0]["card"]

@@ -10,7 +10,7 @@ Install Hirsel `v0.4.2-pre`. Run `hirsel pack . --locked -o smtp.hpkg` and use
 the reported content root in the dependency row.
 
 ```
-("smtp", Published(package: "hirsel.ai/smtp", major: 1, root: "<content root>",
+("smtp", Published(package: "hirsel.ai/smtp", major: 2, root: "<content root>",
     locator: Archive("smtp.hpkg"), authority: [Net, Clock, Secret]))
 ```
 

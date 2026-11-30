@@ -2,8 +2,8 @@
 version = 2
 
 [[package]]
-id = "hirsel.ai/smtp@1"
-version = "1.0.1"
+id = "hirsel.ai/smtp@2"
+version = "2.0.0"
 source = "member:."
 edges = ["std@1"]
 
