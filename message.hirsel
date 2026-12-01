@@ -187,7 +187,8 @@ fn encoded_words(mut out: Buffer, b: Bytes) -> Result[(), smtp.Error] {
             byte(mut out, 32)?
         }
         put(mut out, b"=?UTF-8?B?")?
-        let part = std.base64.encode_string(list.slice(b, at, end))
+        let mut part = string.new()
+        std.base64.encode(mut part, list.slice(b, at, end))
         put(mut out, string.as_bytes(part))?
         put(mut out, b"?=")?
         at = end
@@ -315,7 +316,9 @@ fn digest_hex(hash: std.sha256.Sha256) -> String {
     for x in digest {
         list.push(mut raw, x)
     }
-    std.hex.encode(raw)
+    let mut text = string.new()
+    std.hex.encode(mut text, raw)
+    take text
 }
 
 fn hash_text(mut hash: std.sha256.Sha256, text: Option[String]) {

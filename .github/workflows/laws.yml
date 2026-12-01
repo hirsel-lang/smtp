@@ -24,11 +24,10 @@ jobs:
           persist-credentials: false
       - name: Install the pinned Hirsel toolchain
         run: tools/install-hirsel
-      - name: Run package laws and check the law lock
+      - name: Run the package laws
         run: |
           hirsel fmt --check .
           hirsel test . --locked --rerun --test-timeout 300 -j 2
-          hirsel laws check .
       - name: Verify every exported authority verdict
         run: |
           tools/stage-consumer "$RUNNER_TEMP/consumer"

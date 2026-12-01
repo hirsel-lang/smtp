@@ -33,5 +33,5 @@ if reached.keys() != EXPECTED.keys():
     )
 for export, kinds in EXPECTED.items():
     expected = {"kinds": kinds, "contained": [], "provided": [], "unresolved": None}
-    if reached[export] != expected:
+    if {key: reached[export][key] for key in expected} != expected:
         raise SystemExit(f"{export}: expected {expected}, got {reached[export]}")

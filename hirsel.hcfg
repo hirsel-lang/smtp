@@ -1,6 +1,7 @@
 pkg_v1.Package(
     name: "hirsel.ai/smtp",
     version: "2.0.0",
+    min_hirsel: "0.4.4",
     description: Some("SMTP message submission and MIME encoding."),
     charge: ChargeV1,
     sources: [("smtp.hirsel", "smtp"), ("reply.hirsel", "reply"), ("command.hirsel", "command"), (

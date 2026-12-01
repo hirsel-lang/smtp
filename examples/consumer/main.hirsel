@@ -11,9 +11,10 @@ fn fixture() -> smtp.message.Message {
         media_type: "application/octet-stream", data: take data))
     let mut extra: List[(String, String)] = list.new()
     list.push(mut extra, (string.from("X-Fixture"), string.from("interop")))
-    let mut subject = string.repeat("é", 20)
+    let mut subject = string.new()
+    string.push_repeat(mut subject, "é", 20)
     string.push(mut subject, "界")
-    string.push(mut subject, string.repeat(" café", 20))
+    string.push_repeat(mut subject, " café", 20)
     smtp.message.Message(from: smtp.message.Address(mailbox: smtp.Mailbox(
         address: "from@example.net"), name: Some("Expéditeur")), to: take to, cc: list.new(),
         subject: take subject, date_ms: 0, message_id: None, text: Some("café\n.\n..\r\nfinal\r"),
@@ -69,7 +70,7 @@ pub fn main(argv: Args, n: Net, c: Clock, out: Stdout, password: Secret, wrong: 
     let target = smtp.Target(host: "submission.test", port: port, security: security, trust: Roots(
         clone(string.as_bytes(pem))), hello_name: "client.test")
     let until = At(c, std.clock.deadline_after_ms(host.mono_ns(c), 10000))
-    let opened = smtp.live.open(n, Addr(ip: V4(2130706433), port: port), target, credentials(mode,
+    let opened = smtp.live.open(n, Addr(ip: V4(127, 0, 0, 1), port: port), target, credentials(mode,
         password, wrong), l, until)
     if mode == "wrong-password" {
         return match take opened {

@@ -10,7 +10,7 @@ pub fn appends_exact_command_bytes_after_validation() -> Result[(), String] {
         b"prefix:EHLO mx.example\r\nMAIL FROM:<\"a b\"@example.com> SIZE=235 BODY=8BITMIME\r\nRCPT TO:<a+b@[IPv6:2001:db8::1]>\r\n" {
         Ok(())
     } else {
-        Error(std.hex.encode(out))
+        Error(hex_text(out))
     }
 }
 
@@ -19,7 +19,8 @@ pub fn invalid_commands_leave_the_destination_bytes_untouched() -> Result[(), St
     let mut out = b"prefix"
     for control in["\r", "\n", "\x00"] {
         for at in 0u64 .. 6 {
-            let mut name = string.repeat("a", at)
+            let mut name = string.new()
+            string.push_repeat(mut name, "a", at)
             string.push(mut name, control)
             string.push(mut name, "example.com")
             match command.ehlo(name, mut out) {
@@ -73,7 +74,7 @@ fn message(wire: Bytes, secrets: List[Bytes], marks: List[u64]) -> Result[Bytes,
         for i in marks[group + 2] .. marks[group + 2] + marks[group + 3] {
             list.append(mut run, secrets[i])
         }
-        std.base64.encode(run, mut out)
+        std.base64.encode_bytes(mut out, run)
         group += 4
     }
     list.append(mut out, list.slice(wire, from, list.len(wire)))
@@ -107,11 +108,17 @@ fn auth_messages(user: String, password: Bytes) -> Result[Bytes, String] {
 pub fn auth_messages_match_hand_derived_rfc_4616_vectors() -> Result[(), String] {
     let first = auth_messages("tim", b"tanstaaftanstaaf")?
     if first != b"AUTH PLAIN AHRpbQB0YW5zdGFhZnRhbnN0YWFm\r\ndGlt\r\ndGFuc3RhYWZ0YW5zdGFhZg==\r\n" {
-        return Error(std.hex.encode(first))
+        return Error(hex_text(first))
     }
     let padded = auth_messages("ab", b"c")?
     if padded != b"AUTH PLAIN AGFiAGM=\r\nYWI=\r\nYw==\r\n" {
-        return Error(std.hex.encode(padded))
+        return Error(hex_text(padded))
     }
     Ok(())
+}
+
+fn hex_text(b: Bytes) -> String {
+    let mut text = string.new()
+    std.hex.encode(mut text, b)
+    take text
 }

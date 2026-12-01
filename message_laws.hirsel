@@ -89,7 +89,8 @@ pub fn dots_round_trip_without_an_early_data_terminator() -> Result[(), ()] {
 pub fn refuses_header_controls_with_the_original_offset() -> Result[(), String] {
     for control in["\r", "\n", "\x00"] {
         for at in 0u64 .. 8 {
-            let mut bad = string.repeat("x", at)
+            let mut bad = string.new()
+            string.push_repeat(mut bad, "x", at)
             string.push(mut bad, control)
             string.push(mut bad, "rest")
             let mut m = example("body")

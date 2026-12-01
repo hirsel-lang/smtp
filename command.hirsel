@@ -57,7 +57,7 @@ pub fn auth_login(mut out: Bytes) {
 /// Appends the answer to the first LOGIN challenge.
 pub fn auth_login_user(user: String, mut out: Bytes) -> Result[(), smtp.Error] {
     validate_user(user)?
-    std.base64.encode(string.as_bytes(user), mut out)
+    std.base64.encode_bytes(mut out, string.as_bytes(user))
     list.append(mut out, b"\r\n")
     Ok(())
 }
@@ -149,8 +149,8 @@ fn literal(b: Bytes, start: u64, field: smtp.Field) -> Result[(), smtp.Error] {
         if colon - inside == 4 && std.int.to_ascii_lower(b[inside]) == b'i' &&
             std.int.to_ascii_lower(b[inside + 1]) == b'p' && std.int.to_ascii_lower(b[inside +
             2]) == b'v' && b[inside + 3] == b'6' {
-            return match std.net.parse_ip(list.slice(b, colon + 1, end - 1)) {
-                Ok(V6(_, _)) => Ok(()),
+            return match ip_literal(list.slice(b, colon + 1, end - 1)) {
+                Some(V6(..)) => Ok(()),
                 _ => Error(invalid(field, colon + 1)),
             }
         }
@@ -170,8 +170,8 @@ fn literal(b: Bytes, start: u64, field: smtp.Field) -> Result[(), smtp.Error] {
         }
         return Ok(())
     }
-    match std.net.parse_ip(list.slice(b, inside, end - 1)) {
-        Ok(V4(_)) => Ok(()),
+    match ip_literal(list.slice(b, inside, end - 1)) {
+        Some(V4(..)) => Ok(()),
         _ => Error(invalid(field, inside)),
     }
 }
@@ -257,4 +257,14 @@ pub fn reset(mut out: Bytes) {
 
 pub fn quit(mut out: Bytes) {
     list.append(mut out, b"QUIT\r\n")
+}
+
+fn ip_literal(text: Bytes) -> Option[Ip] {
+    let Some(spelled) = string.view_utf8(text) else {
+        return None
+    }
+    match std.net.parse_ip(spelled) {
+        Ok(ip) => Some(ip),
+        Error(_) => None,
+    }
 }

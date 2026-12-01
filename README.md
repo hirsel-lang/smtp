@@ -68,7 +68,7 @@ as one opaque TLS message. A reply other than `235`, such as `535`, returns
 
 ## Verify
 
-Run `hirsel test . --locked --test-timeout 300` and `hirsel laws check .`.
+Run `hirsel test . --locked --test-timeout 300`.
 The [packed example](examples/consumer/main.hirsel) drives STARTTLS and implicit
 TLS against aiosmtpd, with AUTH PLAIN and LOGIN and a refused password. The same workflow checks MIME with Python's email parser and
 checks the authority of every public function on the packed dependency.

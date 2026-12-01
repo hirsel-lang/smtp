@@ -62,7 +62,7 @@ fn read_line(mut r: ReadHalf, until: Until) -> Bytes waits {
 fn expect(mut r: ReadHalf, data: Bytes, until: Until) waits {
     let actual = read_line(mut r, until)
     if actual != data {
-        fail(std.hex.encode(actual))
+        fail(hex_text(actual))
     }
 }
 
@@ -392,7 +392,8 @@ fn simulate(tasks: Tasks, seed: u64, script: Script) -> u64 waits {
     let (net, take port) = provide.net(bytes 4096)
     let link = task.spawn(tasks, bytes 4194304, Link(port: take port, clock: clock,
         plan: take plan), serve)
-    let (take listener, at) = result.unwrap(host.listen(net, Addr(ip: V4(2130706433), port: 0), 1))
+    let (take listener, at) = result.unwrap(host.listen(net, Addr(ip: V4(127, 0, 0, 1), port: 0),
+        1))
     let server = task.spawn(tasks, bytes 524288, Peer(listener: take listener, script: script,
         clock: clock, until: At(clock, DEADLINE + 20)), peer)
     client(net, at, clock, script)
@@ -456,4 +457,10 @@ pub fn authenticates_only_after_tls_and_keeps_the_credential_opaque(tasks: Tasks
     expect_opaque(tasks, e, AuthRejected, 1)
     expect_opaque(tasks, e, AuthStripped, 0)
     Ok(())
+}
+
+fn hex_text(b: Bytes) -> String {
+    let mut text = string.new()
+    std.hex.encode(mut text, b)
+    take text
 }
