@@ -105,18 +105,6 @@ fn require(take answer: smtp.Reply, code: u16, stage: smtp.Stage) -> Result[smtp
     Error(Rejected(stage: stage, reply: take answer))
 }
 
-fn extension_is(line: Bytes, end: u64, want: Bytes) -> bool {
-    if end != list.len(want) {
-        return false
-    }
-    for i in 0u64 .. end {
-        if std.int.to_ascii_lower(line[i]) != want[i] {
-            return false
-        }
-    }
-    true
-}
-
 fn extension_end(line: Bytes) -> u64 {
     let n = list.len(line)
     match std.list.find_byte2(line, 0, n, 32, 9) {
@@ -128,7 +116,7 @@ fn extension_end(line: Bytes) -> u64 {
 fn offers_starttls(r: smtp.Reply) -> bool {
     for i in 1u64 .. list.len(r.lines) {
         let line = r.lines[i]
-        if extension_is(line, extension_end(line), b"starttls") {
+        if std.http1.equal_ascii(list.slice(line, 0, extension_end(line)), b"starttls") {
             return true
         }
     }
@@ -148,10 +136,10 @@ fn mechanisms(line: Bytes, from: u64, mut ext: Extensions) {
             None => n,
         }
         let name = list.slice(line, start, end)
-        if extension_is(name, end - start, b"plain") {
+        if std.http1.equal_ascii(name, b"plain") {
             ext.plain = true
         }
-        if extension_is(name, end - start, b"login") {
+        if std.http1.equal_ascii(name, b"login") {
             ext.login = true
         }
         start = end
@@ -165,13 +153,14 @@ fn advertised(r: smtp.Reply) -> Result[Extensions, smtp.Error] {
         let line = r.lines[i]
         let n = list.len(line)
         let word = extension_end(line)
-        if extension_is(line, word, b"8bitmime") {
+        let name = list.slice(line, 0, word)
+        if std.http1.equal_ascii(name, b"8bitmime") {
             ext.eight_bit = true
         }
-        if extension_is(line, word, b"auth") {
+        if std.http1.equal_ascii(name, b"auth") {
             mechanisms(line, word, mut ext)
         }
-        if extension_is(line, word, b"size") {
+        if std.http1.equal_ascii(name, b"size") {
             ext.size = true
             let mut start = word
             while start < n && (line[start] == 32 || line[start] == 9) {

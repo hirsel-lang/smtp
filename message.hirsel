@@ -105,6 +105,15 @@ fn byte(mut out: Buffer, b: u8) -> Result[(), smtp.Error] {
     Ok(())
 }
 
+fn put_base64(mut out: Buffer, b: Bytes) -> Result[(), smtp.Error] {
+    let encoded_len = (list.len(b) + 2) / 3 * 4
+    if encoded_len > out.limit - list.len(out.data) {
+        return Error(TooLarge(limit: out.limit))
+    }
+    std.base64.encode_bytes(mut out.data, b)
+    Ok(())
+}
+
 fn checked_value(b: Bytes, field: smtp.Field) -> Result[(), smtp.Error] {
     for i in 0u64 .. list.len(b) {
         if (b[i] < 32 && b[i] != 9) || b[i] == 127 {
@@ -187,9 +196,7 @@ fn encoded_words(mut out: Buffer, b: Bytes) -> Result[(), smtp.Error] {
             byte(mut out, 32)?
         }
         put(mut out, b"=?UTF-8?B?")?
-        let mut part = string.new()
-        std.base64.encode(mut part, list.slice(b, at, end))
-        put(mut out, string.as_bytes(part))?
+        put_base64(mut out, list.slice(b, at, end))?
         put(mut out, b"?=")?
         at = end
     }

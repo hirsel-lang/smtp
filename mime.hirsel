@@ -155,9 +155,7 @@ fn attachment_part(a: Attachment, limit: u64) -> Result[Part, smtp.Error] {
         } else {
             end - at
         }
-        let mut encoded = string.new()
-        std.base64.encode(mut encoded, list.slice(a.data, at, at + size))
-        put(mut out, string.as_bytes(encoded))?
+        put_base64(mut out, list.slice(a.data, at, at + size))?
         put(mut out, b"\r\n")?
         at += size
     }

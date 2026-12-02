@@ -16,6 +16,8 @@ type Script: key + send =
 
 type Link: send {
     port: Served[NetOp],
+    tasks: Tasks,
+    net: Net,
     clock: Clock,
     plan: std.sim.world.Plan,
 }
@@ -37,13 +39,13 @@ fn drive(take initial: std.sim.world.World) waits {
 }
 
 fn serve(take link: Link) -> u64 waits {
-    let Link(port: take port, clock, plan: take initial) = take link
+    let Link(port: take port, tasks, net, clock, plan: take initial) = take link
     let mut plan = take initial
-    let mut net = std.sim.net.new(std.sim.net.Config(queue_bytes: 64, fragment_bytes: 8,
+    let mut network = std.sim.net.new(std.sim.net.Config(queue_bytes: 64, fragment_bytes: 8,
         latency_ns: 1))
-    std.sim.net.handshake_as(mut net, string.from("submission.test"), Ok(Handshake(protocol: None,
-        peer: (0, 0, 0, 0))))
-    std.sim.net.serve(net, mut plan, clock, take port)
+    std.sim.net.handshake_as(mut network, string.from("submission.test"), Ok(Handshake(
+        protocol: None, peer: (0, 0, 0, 0))))
+    std.sim.net.serve(tasks, net, network, mut plan, clock, take port)
 }
 
 fn send_all(mut w: WriteHalf, data: Bytes, until: Until) waits {
@@ -402,7 +404,7 @@ fn simulate(tasks: Tasks, seed: u64, script: Script) -> u64 waits {
     let plan = std.sim.world.detach(mut world)
     let driver = task.spawn(tasks, bytes 65536, take world, drive)
     let (net, take port) = provide.net(bytes 4096)
-    let link = task.spawn(tasks, bytes 4194304, Link(port: take port, clock: clock,
+    let link = task.spawn(tasks, bytes 4194304, Link(port: take port, tasks, net, clock,
         plan: take plan), serve)
     let (take listener, at) = result.unwrap(host.listen(net, Addr(ip: V4(127, 0, 0, 1), port: 0),
         1))
