@@ -319,12 +319,8 @@ fn hash_bytes(mut hash: std.sha256.Sha256, b: Bytes) {
 
 fn digest_hex(hash: std.sha256.Sha256) -> String {
     let digest = std.sha256.finish(hash)
-    let mut raw: Bytes = list.with_capacity(32)
-    for x in digest {
-        list.push(mut raw, x)
-    }
     let mut text = string.new()
-    std.hex.encode(mut text, raw)
+    std.hex.encode(mut text, bytebuf.view_inline(digest, 0, 32))
     take text
 }
 
