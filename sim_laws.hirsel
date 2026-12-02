@@ -1,5 +1,17 @@
-type Script: key + send = StartTls | Implicit | NoTls | RefusedTls | Stalled | Partial | AllRejected
-    | InvalidInput | OldExtensions | ServerSize | AuthPlain | AuthLogin | AuthRejected
+type Script: key + send =
+    StartTls
+    | Implicit
+    | NoTls
+    | RefusedTls
+    | Stalled
+    | Partial
+    | AllRejected
+    | InvalidInput
+    | OldExtensions
+    | ServerSize
+    | AuthPlain
+    | AuthLogin
+    | AuthRejected
     | AuthStripped
 
 type Link: send {

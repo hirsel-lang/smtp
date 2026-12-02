@@ -9,8 +9,10 @@ pub type Target: send {
 }
 
 /// The password is a sealed secret whose `tls_send` patterns must cover `Target.host`.
-pub type Auth: send = None | Plain(user: String, password: Secret) | Login(user: String,
-    password: Secret)
+pub type Auth: send =
+    None
+    | Plain(user: String, password: Secret)
+    | Login(user: String, password: Secret)
 
 pub type Limits: send {
     reply_line_max: u64,
@@ -40,15 +42,42 @@ pub type Outcome: send {
 
 pub type Stage: key = Greeting | Ehlo | StartTls | Auth | Mail | Rcpt | Data | Body | Reset | Quit
 
-pub type Violation: key = ReplyLineLimit | ReplyCountLimit | BareCr | BareLf | ReplyCode
-    | ReplySeparator | ReplyCodeMismatch | BytesBeforeTls | IncompleteReply | UnexpectedReply
-    | InvalidSize | EmptyRecipients | SessionUnusable | AddressPort | Join
+pub type Violation: key =
+    ReplyLineLimit
+    | ReplyCountLimit
+    | BareCr
+    | BareLf
+    | ReplyCode
+    | ReplySeparator
+    | ReplyCodeMismatch
+    | BytesBeforeTls
+    | IncompleteReply
+    | UnexpectedReply
+    | InvalidSize
+    | EmptyRecipients
+    | SessionUnusable
+    | AddressPort
+    | Join
 
-pub type Field: key = HelloName | User | From | Recipient | HeaderName | HeaderValue | MessageId
+pub type Field: key =
+    HelloName
+    | User
+    | From
+    | Recipient
+    | HeaderName
+    | HeaderValue
+    | MessageId
     | Filename
 
 pub type Need: key = SmtpUtf8 | DateRange | HeaderLine | AttachmentType
 
-pub type Error: send = Net(NetError) | Protocol(Violation) | Rejected(stage: Stage, reply: Reply)
-    | TlsUnavailable | AuthUnavailable | NoCapacity | Injection(field: Field, at: u64) | TooLarge(
-    limit: u64) | Unsupported(Need)
+pub type Error: send =
+    Net(NetError)
+    | Protocol(Violation)
+    | Rejected(stage: Stage, reply: Reply)
+    | TlsUnavailable
+    | AuthUnavailable
+    | NoCapacity
+    | Injection(field: Field, at: u64)
+    | TooLarge(limit: u64)
+    | Unsupported(Need)

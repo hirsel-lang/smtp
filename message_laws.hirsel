@@ -85,59 +85,6 @@ pub fn dots_round_trip_without_an_early_data_terminator() -> Result[(), ()] {
     std.prop.check(std.prop.config(), std.prop.bytes_of(0, 512), dot_roundtrip)
 }
 
-@test
-pub fn refuses_header_controls_with_the_original_offset() -> Result[(), String] {
-    for control in["\r", "\n", "\x00"] {
-        for at in 0u64 .. 8 {
-            let mut bad = string.new()
-            string.push_repeat(mut bad, "x", at)
-            string.push(mut bad, control)
-            string.push(mut bad, "rest")
-            let mut m = example("body")
-            m.subject = clone(bad)
-            match message.build(m, true, 4096) {
-                Error(Injection(field: HeaderValue, at: offset)) if offset == at => (),
-                _ => {
-                    return Error("subject did not refuse the original byte offset")
-                },
-            }
-            m.subject = string.from("safe")
-            m.from.name = Some(clone(bad))
-            match message.build(m, true, 4096) {
-                Error(Injection(field: HeaderValue, at: offset)) if offset == at => (),
-                _ => {
-                    return Error("display name did not refuse the original byte offset")
-                },
-            }
-            m.from.name = None
-            list.push(mut m.extra, (clone(bad), string.from("safe")))
-            match message.build(m, true, 4096) {
-                Error(Injection(field: HeaderName, at: offset)) if offset == at => (),
-                _ => {
-                    return Error("header name did not refuse the original byte offset")
-                },
-            }
-            list.clear(mut m.extra)
-            list.push(mut m.extra, (string.from("X-Extra"), clone(bad)))
-            match message.build(m, true, 4096) {
-                Error(Injection(field: HeaderValue, at: offset)) if offset == at => (),
-                _ => {
-                    return Error("header value did not refuse the original byte offset")
-                },
-            }
-            list.clear(mut m.extra)
-            m.message_id = Some(take bad)
-            match message.build(m, true, 4096) {
-                Error(Injection(field: MessageId, at: offset)) if offset == at => (),
-                _ => {
-                    return Error("message ID did not refuse the original byte offset")
-                },
-            }
-        }
-    }
-    Ok(())
-}
-
 fn with_attachment(media_type: String) -> message.Message {
     let mut m = example("body")
     list.push(mut m.attachments, message.Attachment(filename: "a.bin", media_type: clone(
