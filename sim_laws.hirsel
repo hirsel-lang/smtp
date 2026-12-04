@@ -41,10 +41,10 @@ fn drive(take initial: std.sim.world.World) waits {
 fn serve(take link: Link) -> u64 waits {
     let Link(port: take port, tasks, net, clock, plan: take initial) = take link
     let mut plan = take initial
-    let mut network = std.sim.net.new(std.sim.net.Config(queue_bytes: 64, fragment_bytes: 8,
-        latency_ns: 1))
-    std.sim.net.handshake_as(mut network, string.from("submission.test"), Ok(Handshake(
-        protocol: None, peer: (0, 0, 0, 0))))
+    let mut network = std.sim.net.new(
+        std.sim.net.Config(queue_bytes: 64, fragment_bytes: 8, latency_ns: 1))
+    std.sim.net.handshake_as(mut network, string.from("submission.test"),
+        Ok(Handshake(protocol: None, peer: (0, 0, 0, 0))))
     std.sim.net.serve(tasks, net, network, mut plan, clock, take port)
 }
 
@@ -233,7 +233,7 @@ fn injection_cases(mut s: live.Session, until: Until) waits {
     let good = smtp.Mailbox(address: clone(address))
     let mut recipients: List[smtp.Mailbox] = list.new()
     list.push(mut recipients, clone(good))
-    for c in["\r", "\n", "\x00"] {
+    for c in ["\r", "\n", "\x00"] {
         for at in 0u64 .. string.byte_len(address) + 1 {
             let bad_text = inserted(address, c, at)
             let bad = smtp.Mailbox(address: clone(bad_text))
@@ -268,12 +268,12 @@ fn injection_cases(mut s: live.Session, until: Until) waits {
             msg.message_id = Some(clone(bad_text))
             expect_injection(live.send(mut s, good, recipients, msg, until), MessageId, at)
             msg.message_id = None
-            list.push(mut msg.attachments, message.Attachment(filename: clone(bad_text),
-                media_type: "text/plain", data: b""))
+            list.push(mut msg.attachments,
+                message.Attachment(filename: clone(bad_text), media_type: "text/plain", data: b""))
             expect_injection(live.send(mut s, good, recipients, msg, until), Filename, at)
             list.clear(mut msg.attachments)
-            list.push(mut msg.attachments, message.Attachment(filename: "fixture.txt",
-                media_type: take bad_text, data: b""))
+            list.push(mut msg.attachments,
+                message.Attachment(filename: "fixture.txt", media_type: take bad_text, data: b""))
             expect_injection(live.send(mut s, good, recipients, msg, until), HeaderValue, at)
         }
     }
@@ -304,7 +304,7 @@ fn client(n: Net, at: Addr, c: Clock, script: Script) waits {
         hello_name: "client.test")
     let until = At(c, DEADLINE)
     if script == InvalidInput {
-        for control in["\r", "\n", "\x00"] {
+        for control in ["\r", "\n", "\x00"] {
             for i in 0u64 .. string.byte_len(target.hello_name) + 1 {
                 let mut bad: smtp.Target = clone(target)
                 bad.hello_name = inserted(target.hello_name, control, i)
@@ -317,7 +317,7 @@ fn client(n: Net, at: Addr, c: Clock, script: Script) waits {
                 let user = inserted("tim", control, i)
                 let plain: smtp.Auth = Plain(user: clone(user), password: password())
                 let login: smtp.Auth = Login(user: take user, password: password())
-                for auth in[take plain, take login] {
+                for auth in [take plain, take login] {
                     match live.open(n, at, target, auth, smtp.limits(), until) {
                         Error(Injection(field: User, at: offset)) if offset == i => (),
                         _ => fail("invalid user name was not refused before connect"),
@@ -404,12 +404,13 @@ fn simulate(tasks: Tasks, seed: u64, script: Script) -> u64 waits {
     let plan = std.sim.world.detach(mut world)
     let driver = task.spawn(tasks, bytes 65536, take world, drive)
     let (net, take port) = provide.net(bytes 4096)
-    let link = task.spawn(tasks, bytes 4194304, Link(port: take port, tasks, net, clock,
-        plan: take plan), serve)
-    let (take listener, at) = result.unwrap(host.listen(net, Addr(ip: V4(127, 0, 0, 1), port: 0),
-        1))
-    let server = task.spawn(tasks, bytes 524288, Peer(listener: take listener, script: script,
-        clock: clock, until: At(clock, DEADLINE + 20)), peer)
+    let link = task.spawn(tasks, bytes 4194304,
+        Link(port: take port, tasks, net, clock, plan: take plan), serve)
+    let (take listener, at) = result.unwrap(
+        host.listen(net, Addr(ip: V4(127, 0, 0, 1), port: 0), 1))
+    let server = task.spawn(tasks, bytes 524288,
+        Peer(listener: take listener, script: script, clock: clock, until: At(clock, DEADLINE +
+        20)), peer)
     client(net, at, clock, script)
     result.unwrap(task.join(take server))
     let sends = result.unwrap(task.join(take link))

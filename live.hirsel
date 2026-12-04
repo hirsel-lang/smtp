@@ -400,8 +400,8 @@ pub fn send(mut s: Session, from: smtp.Mailbox, to: List[smtp.Mailbox], msg: mes
         return Error(Rejected(stage: Body, reply: take queued))
     }
     s.state = Idle
-    Ok(smtp.Outcome(accepted: take accepted, rejected: take rejected, queue_text: reply_text(
-        queued)))
+    Ok(smtp.Outcome(accepted: take accepted, rejected: take rejected,
+        queue_text: reply_text(queued)))
 }
 
 pub fn reset(mut s: Session, until: Until) -> Result[(), smtp.Error] waits {

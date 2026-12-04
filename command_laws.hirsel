@@ -17,7 +17,7 @@ pub fn appends_exact_command_bytes_after_validation() -> Result[(), String] {
 @test
 pub fn invalid_commands_leave_the_destination_bytes_untouched() -> Result[(), String] {
     let mut out = b"prefix"
-    for control in["\r", "\n", "\x00"] {
+    for control in ["\r", "\n", "\x00"] {
         for at in 0u64 .. 6 {
             let mut name = string.new()
             string.push_repeat(mut name, "a", at)
@@ -45,7 +45,7 @@ pub fn invalid_commands_leave_the_destination_bytes_untouched() -> Result[(), St
             }
         }
     }
-    for invalid in["a..b@example.com", "a@-example.com", "a@[not-an-ip]", "a<@example.com"] {
+    for invalid in ["a..b@example.com", "a@-example.com", "a@[not-an-ip]", "a<@example.com"] {
         match command.rcpt(smtp.Mailbox(address: clone(invalid)), mut out) {
             Error(Injection(field: Recipient, at: _)) => (),
             _ => {

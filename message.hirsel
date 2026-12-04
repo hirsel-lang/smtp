@@ -284,8 +284,8 @@ fn date(ms: u64) -> Result[String, smtp.Error] {
         Saturday => "Sat",
         Sunday => "Sun",
     }
-    let month = list.slice(b"JanFebMarAprMayJunJulAugSepOctNovDec", 3u64 * int.widen(std.time.month(
-        day) - 1), 3u64 * int.widen(std.time.month(day)))
+    let month = list.slice(b"JanFebMarAprMayJunJulAugSepOctNovDec",
+        3u64 * int.widen(std.time.month(day) - 1), 3u64 * int.widen(std.time.month(day)))
     let mut out = string.from(weekday)
     string.push(mut out, ", ")
     two(mut out, std.time.day(day))

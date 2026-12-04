@@ -87,14 +87,14 @@ pub fn dots_round_trip_without_an_early_data_terminator() -> Result[(), ()] {
 
 fn with_attachment(media_type: String) -> message.Message {
     let mut m = example("body")
-    list.push(mut m.attachments, message.Attachment(filename: "a.bin", media_type: clone(
-        media_type), data: b"x"))
+    list.push(mut m.attachments,
+        message.Attachment(filename: "a.bin", media_type: clone(media_type), data: b"x"))
     m
 }
 
 @test
 pub fn refuses_malformed_and_composite_attachment_types_as_unsupported() -> Result[(), String] {
-    for bad in["text", "/plain", "text/", "text plain", "te{xt/plain", "text/plain; charset",
+    for bad in ["text", "/plain", "text/", "text plain", "te{xt/plain", "text/plain; charset",
         "text/plain; a=1; A=2", "Multipart/Mixed", "message/rfc822"] {
         match message.build(with_attachment(string.from(bad)), true, 4096) {
             Error(Unsupported(AttachmentType)) => (),
@@ -103,7 +103,7 @@ pub fn refuses_malformed_and_composite_attachment_types_as_unsupported() -> Resu
             },
         }
     }
-    for good in["application/pdf", "Text/Plain; charset=\"utf-8\"", "image/svg+xml"] {
+    for good in ["application/pdf", "Text/Plain; charset=\"utf-8\"", "image/svg+xml"] {
         match message.build(with_attachment(string.from(good)), true, 4096) {
             Ok(_) => (),
             Error(_) => {
