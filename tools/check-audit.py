@@ -2,11 +2,11 @@ import json
 import sys
 
 PURE = {
-    "command/atext", "command/auth_login", "command/auth_login_password",
+    "command/auth_login", "command/auth_login_password",
     "command/auth_login_user", "command/auth_plain", "command/data", "command/ehlo", "command/mail",
     "command/quit", "command/rcpt", "command/reset", "command/starttls",
     "command/validate_mailbox", "command/validate_user",
-    "message/build", "message/is_eight_bit", "message/stuff", "message/wire_bytes",
+    "message/stuff",
     "reply/feed", "reply/new", "smtp/limits",
 }
 EXPECTED = {
@@ -18,11 +18,12 @@ EXPECTED = {
 
 with open(sys.argv[1], encoding="utf-8") as source:
     document = json.load(source)
-packages = document["packages"]
-if len(packages) != 1 or packages[0]["id"] != "hirsel.ai/smtp@2":
-    raise SystemExit("expected exactly the packed SMTP dependency")
-
-card = packages[0]["card"]
+packages = document["result"]["packages"]
+cards = {package["id"]: package["card"] for package in packages}
+card = cards["hirsel.ai/smtp@2"]
+mime = cards["hirsel.ai/mime@1"]
+if mime["verdict"] != "pure":
+    raise SystemExit(f"unexpected MIME package verdict {mime['verdict']}")
 if sorted(card["verdict"]) != ["Clock", "Net", "Secret"]:
     raise SystemExit(f"unexpected SMTP package verdict {card['verdict']}")
 reached = card["reached"]

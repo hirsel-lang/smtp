@@ -1,25 +1,37 @@
-fn fixture() -> smtp.message.Message {
-    let mut to: List[smtp.message.Address] = list.new()
-    list.push(mut to, smtp.message.Address(mailbox: smtp.Mailbox(address: "to@example.net"),
-        name: Some("Destinataire")))
-    let mut attachments: List[smtp.message.Attachment] = list.new()
+fn fixture() -> mime.Message {
+    let mut to: List[mime.Address] = list.new()
+    list.push(mut to, mime.Address(mailbox: "to@example.net", name: Some("Destinataire")))
+    let mut attachments: List[mime.Attachment] = list.new()
     let mut data: Bytes = list.new()
     for i in 0u8 .. 100 {
         list.push(mut data, i)
     }
-    list.push(mut attachments, smtp.message.Attachment(filename: "café.bin",
-        media_type: "application/octet-stream", data: take data))
+    list.push(
+        mut attachments,
+        mime.Attachment(
+            filename: "café.bin",
+            media_type: "application/octet-stream",
+            data: take data,
+        ),
+    )
     let mut extra: List[(String, String)] = list.new()
     list.push(mut extra, (string.from("X-Fixture"), string.from("interop")))
     let mut subject = string.new()
     string.push_repeat(mut subject, "é", 20)
     string.push(mut subject, "界")
     string.push_repeat(mut subject, " café", 20)
-    smtp.message.Message(from: smtp.message.Address(
-        mailbox: smtp.Mailbox(address: "from@example.net"), name: Some("Expéditeur")), to: take to,
-        cc: list.new(), subject: take subject, date_ms: 0, message_id: None,
-        text: Some("café\n.\n..\r\nfinal\r"), html: Some("<p>café</p>\n"),
-        attachments: take attachments, extra: take extra)
+    mime.Message(
+        from: mime.Address(mailbox: "from@example.net", name: Some("Expéditeur")),
+        to: take to,
+        cc: list.new(),
+        subject: take subject,
+        date_ms: 0,
+        message_id: None,
+        text: Some("café\n.\n..\r\nfinal\r"),
+        html: Some("<p>café</p>\n"),
+        attachments: take attachments,
+        extra: take extra,
+    )
 }
 
 fn exit_error(status: u8) -> Exit {
@@ -39,17 +51,22 @@ fn credentials(mode: String, password: Secret, wrong: Secret) -> smtp.Auth {
     None
 }
 
-pub fn main(argv: Args, n: Net, c: Clock, out: Stdout, password: Secret, wrong: Secret) -> Result[
-    (), Exit] waits {
+pub fn main(
+    argv: Args,
+    n: Net,
+    c: Clock,
+    out: Stdout,
+    password: Secret,
+    wrong: Secret,
+) -> Result[(), Exit] waits {
     let Some(mode) = args.get(argv, 0) else {
         return Error(exit_error(2))
     }
     let msg = fixture()
     let l = smtp.limits()
     if mode == "emit-7bit" || mode == "emit-8bit" {
-        let encoded = smtp.message.build(msg, mode == "emit-8bit",
-            l.message_max) ?=> |_| exit_error(3)
-        stdout.write_bytes(out, smtp.message.wire_bytes(encoded)) ?=> |_| exit_error(4)
+        let encoded = mime.build(msg, mode == "emit-8bit", l.message_max) ?=> |_| exit_error(3)
+        stdout.write_bytes(out, mime.wire_bytes(encoded)) ?=> |_| exit_error(4)
         return Ok(())
     }
     let Some(port_text) = args.get(argv, 1) else {
@@ -68,11 +85,22 @@ pub fn main(argv: Args, n: Net, c: Clock, out: Stdout, password: Secret, wrong: 
     } else {
         StartTls
     }
-    let target = smtp.Target(host: "submission.test", port: port, security: security,
-        trust: Roots(clone(string.as_bytes(pem))), hello_name: "client.test")
+    let target = smtp.Target(
+        host: "submission.test",
+        port: port,
+        security: security,
+        trust: Roots(clone(string.as_bytes(pem))),
+        hello_name: "client.test",
+    )
     let until = At(c, std.clock.deadline_after_ms(host.mono_ns(c), 10000))
-    let opened = smtp.live.open(n, Addr(ip: V4(127, 0, 0, 1), port: port), target,
-        credentials(mode, password, wrong), l, until)
+    let opened = smtp.live.open(
+        n,
+        Addr(ip: V4(127, 0, 0, 1), port: port),
+        target,
+        credentials(mode, password, wrong),
+        l,
+        until,
+    )
     if mode == "wrong-password" {
         return match take opened {
             Error(Rejected(stage: Auth, reply: r)) if r.code == 535 => Ok(()),
@@ -98,7 +126,14 @@ pub fn main(argv: Args, n: Net, c: Clock, out: Stdout, password: Secret, wrong: 
     }
     let mut recipients: List[smtp.Mailbox] = list.new()
     list.push(mut recipients, smtp.Mailbox(address: "to@example.net"))
-    let sent = smtp.live.send(mut s, msg.from.mailbox, recipients, msg, until) ?=> |_| exit_error(6)
+    let sent = smtp.live.send(
+        mut s,
+        smtp.Mailbox(address: clone(msg.from.mailbox)),
+        recipients,
+        msg,
+        until,
+    )
+        ?=> |_| exit_error(6)
     if list.len(sent.accepted) != 1 || list.len(sent.rejected) != 0 {
         return Error(exit_error(10))
     }

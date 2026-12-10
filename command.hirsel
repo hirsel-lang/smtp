@@ -35,8 +35,12 @@ pub fn validate_user(user: String) -> Result[(), smtp.Error] {
 /// Appends `AUTH PLAIN` without its response, the public part of the RFC 4616 message to
 /// `prefix`, and the `tls.send_secret` group that encodes the sealed prefix and the password
 /// as one base64 run. The prefix is `secrets[0]` and the password `secrets[1]`.
-pub fn auth_plain(user: String, mut wire: Bytes, mut prefix: Bytes, mut marks: List[u64]) -> Result[
-    (), smtp.Error] {
+pub fn auth_plain(
+    user: String,
+    mut wire: Bytes,
+    mut prefix: Bytes,
+    mut marks: List[u64],
+) -> Result[(), smtp.Error] {
     validate_user(user)?
     list.append(mut wire, b"AUTH PLAIN ")
     list.push(mut marks, list.len(wire))
@@ -72,153 +76,23 @@ pub fn auth_login_password(mut wire: Bytes, mut marks: List[u64]) {
     list.append(mut wire, b"\r\n")
 }
 
-fn alnum(b: u8) -> bool {
-    std.int.is_ascii_alpha(b) || std.int.is_ascii_digit(b)
-}
-
-pub fn atext(b: u8) -> bool {
-    alnum(b) || std.list.contains(b"!#$%&'*+-/=?^_`{|}~", b)
-}
-
-fn quoted_end(b: Bytes, field: smtp.Field) -> Result[u64, smtp.Error] {
-    let mut i: u64 = 1
-    while i < list.len(b) {
-        if b[i] == b'"' {
-            return Ok(i + 1)
-        }
-        if b[i] == b'\\' {
-            i += 1
-        }
-        if i >= list.len(b) || b[i] < 32 || b[i] >= 127 {
-            return Error(invalid(field, i))
-        }
-        i += 1
-    }
-    Error(invalid(field, i))
-}
-
-fn atom_end(b: Bytes, field: smtp.Field) -> Result[u64, smtp.Error] {
-    let mut i: u64 = 0
-    let mut need_atom = true
-    while i < list.len(b) && b[i] != b'@' {
-        if b[i] == b'.' && !need_atom {
-            need_atom = true
-        } else if atext(b[i]) {
-            need_atom = false
-        } else {
-            return Error(invalid(field, i))
-        }
-        i += 1
-    }
-    if need_atom {
-        return Error(invalid(field, i))
-    }
-    Ok(i)
-}
-
-fn domain(b: Bytes, start: u64, field: smtp.Field) -> Result[(), smtp.Error] {
-    let end = list.len(b)
-    let mut label = start
-    for i in start .. end {
-        let x = b[i]
-        if x == b'.' {
-            if i == label || b[i - 1] == b'-' {
-                return Error(invalid(field, i))
-            }
-            label = i + 1
-        } else if i - label >= 63 || (!alnum(x) && (x != b'-' || i == label)) {
-            return Error(invalid(field, i))
-        }
-    }
-    if label == end || b[end - 1] == b'-' {
-        return Error(invalid(field, end))
-    }
-    Ok(())
-}
-
-fn literal(b: Bytes, start: u64, field: smtp.Field) -> Result[(), smtp.Error] {
-    let end = list.len(b)
-    if end - start < 3 || b[end - 1] != b']' {
-        return Error(invalid(field, end))
-    }
-    let inside = start + 1
-    if let Some(colon) = std.list.find_byte(b, inside, end - 1, b':') {
-        if colon == inside {
-            return Error(invalid(field, colon))
-        }
-        if colon - inside == 4 && std.int.to_ascii_lower(b[inside]) == b'i' &&
-            std.int.to_ascii_lower(b[inside + 1]) == b'p' && std.int.to_ascii_lower(b[inside +
-            2]) == b'v' && b[inside + 3] == b'6' {
-            return match ip_literal(list.slice(b, colon + 1, end - 1)) {
-                Some(V6(..)) => Ok(()),
-                _ => Error(invalid(field, colon + 1)),
-            }
-        }
-        for i in inside .. colon {
-            if !alnum(b[i]) && b[i] != b'-' {
-                return Error(invalid(field, i))
-            }
-        }
-        if !alnum(b[colon - 1]) || colon + 1 == end - 1 {
-            return Error(invalid(field, colon))
-        }
-        for i in colon + 1 .. end - 1 {
-            let x = b[i]
-            if x <= 32 || x == b'[' || x == b']' || x == b'\\' || x >= 127 {
-                return Error(invalid(field, i))
-            }
-        }
-        return Ok(())
-    }
-    match ip_literal(list.slice(b, inside, end - 1)) {
-        Some(V4(..)) => Ok(()),
-        _ => Error(invalid(field, inside)),
-    }
-}
-
-/// Validates the mailbox and returns the byte offset of its domain.
+/// Validate an SMTP envelope mailbox and return the domain's byte offset.
 pub fn validate_mailbox(address: String, field: smtp.Field) -> Result[u64, smtp.Error] {
-    let b = string.as_bytes(address)
-    let end = list.len(b)
-    for i in 0u64 .. end {
-        let x = b[i]
-        if x == 0 || x == 10 || x == 13 || x == b'<' || x == b'>' || i >= 254 {
-            return Error(invalid(field, i))
-        }
-    }
-    for x in b {
-        if x >= 128 {
-            return Error(Unsupported(SmtpUtf8))
-        }
-    }
-    if end == 0 {
-        return Error(invalid(field, 0))
-    }
-    let at = if b[0] == b'"' {
-        quoted_end(b, field)?
-    } else {
-        atom_end(b, field)?
-    }
-    if at > 64 {
-        return Error(invalid(field, 64))
-    }
-    if at >= end || b[at] != b'@' {
-        return Error(invalid(field, at))
-    }
-    let start = at + 1
-    if start == end {
-        return Error(invalid(field, start))
-    }
-    if b[start] == b'[' {
-        literal(b, start, field)?
-    } else {
-        domain(b, start, field)?
-    }
-    Ok(start)
+    Ok(
+        mime.validate_mailbox(address)
+            ?=> |error| match error {
+                InvalidMailbox(at) => Injection(field: field, at: at),
+                NonAsciiMailbox => Unsupported(SmtpUtf8),
+            },
+    )
 }
 
-pub fn mail(from: smtp.Mailbox, size: Option[u64], eight_bit: bool, mut out: Bytes) -> Result[(),
-    smtp.Error] {
+pub fn mail(
+    from: smtp.Mailbox,
+    size: Option[u64],
+    eight_bit: bool,
+    mut out: Bytes,
+) -> Result[(), smtp.Error] {
     validate_mailbox(from.address, From)?
     list.append(mut out, b"MAIL FROM:<")
     list.append(mut out, string.as_bytes(from.address))
@@ -257,14 +131,4 @@ pub fn reset(mut out: Bytes) {
 
 pub fn quit(mut out: Bytes) {
     list.append(mut out, b"QUIT\r\n")
-}
-
-fn ip_literal(text: Bytes) -> Option[Ip] {
-    let Some(spelled) = string.view_utf8(text) else {
-        return None
-    }
-    match std.net.parse_ip(spelled) {
-        Ok(ip) => Some(ip),
-        Error(_) => None,
-    }
 }

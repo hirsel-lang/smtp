@@ -1,34 +1,18 @@
-fn example(text: String) -> message.Message {
-    let mut to: List[message.Address] = list.new()
-    list.push(mut to, message.Address(mailbox: smtp.Mailbox(address: "to@example.net"), name: None))
-    message.Message(from: message.Address(mailbox: smtp.Mailbox(address: "from@example.net"),
-        name: Some("Tést")), to: take to, cc: list.new(), subject: "Café", date_ms: 0,
-        message_id: Some("<fixture@example.net>"), text: Some(clone(text)), html: None,
-        attachments: list.new(), extra: list.new())
-}
-
-@test
-pub fn encodes_rfc_headers_and_chooses_the_negotiated_body_encoding() -> Result[(), String] {
-    let m = example("café\n.\rline")
-    let quoted = message.build(m, false, 4096) ?=> |_| "quoted-printable build refused"
-    let eight = message.build(m, true, 4096) ?=> |_| "8BITMIME build refused"
-    let prefix =
-        b"From: =?UTF-8?B?VMOpc3Q=?= <from@example.net>\r\nTo: to@example.net\r\nSubject: =?UTF-8?B?Q2Fmw6k=?=\r\nDate: Thu, 01 Jan 1970 00:00:00 +0000\r\nMessage-ID: <fixture@example.net>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n"
-    let qb = message.wire_bytes(quoted)
-    let eb = message.wire_bytes(eight)
-    if !std.list.starts_with(qb, prefix) || !std.list.starts_with(eb, prefix) {
-        return Error("RFC 2047, Date, Message-ID or MIME headers changed")
-    }
-    let qtail = b"Content-Transfer-Encoding: quoted-printable\r\n\r\ncaf=C3=A9\r\n.\r\nline\r\n"
-    let etail = b"Content-Transfer-Encoding: 8bit\r\n\r\ncaf\xc3\xa9\r\n.\r\nline\r\n"
-    if list.slice(qb, list.len(prefix), list.len(qb)) != qtail || list.slice(eb, list.len(prefix),
-        list.len(eb)) != etail || message.is_eight_bit(quoted) || !message.is_eight_bit(eight) {
-        return Error("negotiated encoding changed contents or emitted noncanonical lines")
-    }
-    match message.build(m, false, list.len(qb) - 1) {
-        Error(TooLarge(limit: n)) if n == list.len(qb) - 1 => Ok(()),
-        _ => Error("accepted an encoded message over its limit"),
-    }
+fn example(text: String) -> mime.Message {
+    let mut to: List[mime.Address] = list.new()
+    list.push(mut to, mime.Address(mailbox: "to@example.net", name: None))
+    mime.Message(
+        from: mime.Address(mailbox: "from@example.net", name: Some("Tést")),
+        to: take to,
+        cc: list.new(),
+        subject: "Café",
+        date_ms: 0,
+        message_id: Some("<fixture@example.net>"),
+        text: Some(clone(text)),
+        html: None,
+        attachments: list.new(),
+        extra: list.new(),
+    )
 }
 
 fn dot_roundtrip(raw: Bytes) -> Result[(), String] {
@@ -41,10 +25,10 @@ fn dot_roundtrip(raw: Bytes) -> Result[(), String] {
         }
     }
     string.push(mut src, "\r\n.")
-    let m = message.build(example(src), false, 65536) ?=> |_| "generated message refused"
+    let m = mime.build(example(src), false, 65536) ?=> |_| "generated message refused"
     let mut at: u64 = 0
     let mut wire: Bytes = list.new()
-    while at < list.len(message.wire_bytes(m)) {
+    while at < list.len(mime.wire_bytes(m)) {
         message.stuff(m, mut at, mut wire)
     }
     list.append(mut wire, b".\r\n")
@@ -59,7 +43,7 @@ fn dot_roundtrip(raw: Bytes) -> Result[(), String] {
         }
         if wire[i] == b'.' {
             if cr == i + 1 {
-                if cr + 2 == list.len(wire) && unstuffed == message.wire_bytes(m) {
+                if cr + 2 == list.len(wire) && unstuffed == mime.wire_bytes(m) {
                     return Ok(())
                 }
                 return Error("early DATA terminator or lost data")
@@ -83,33 +67,4 @@ pub fn dots_round_trip_without_an_early_data_terminator() -> Result[(), ()] {
     }
     dot_roundtrip(long_body) ?=> |_| ()
     std.prop.check(std.prop.config(), std.prop.bytes_of(0, 512), dot_roundtrip)
-}
-
-fn with_attachment(media_type: String) -> message.Message {
-    let mut m = example("body")
-    list.push(mut m.attachments,
-        message.Attachment(filename: "a.bin", media_type: clone(media_type), data: b"x"))
-    m
-}
-
-@test
-pub fn refuses_malformed_and_composite_attachment_types_as_unsupported() -> Result[(), String] {
-    for bad in ["text", "/plain", "text/", "text plain", "te{xt/plain", "text/plain; charset",
-        "text/plain; a=1; A=2", "Multipart/Mixed", "message/rfc822"] {
-        match message.build(with_attachment(string.from(bad)), true, 4096) {
-            Error(Unsupported(AttachmentType)) => (),
-            _ => {
-                return Error("attachment type was not refused as unsupported")
-            },
-        }
-    }
-    for good in ["application/pdf", "Text/Plain; charset=\"utf-8\"", "image/svg+xml"] {
-        match message.build(with_attachment(string.from(good)), true, 4096) {
-            Ok(_) => (),
-            Error(_) => {
-                return Error("valid attachment type was refused")
-            },
-        }
-    }
-    Ok(())
 }

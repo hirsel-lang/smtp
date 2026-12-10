@@ -23,7 +23,7 @@ jobs:
       allow: '{".":"Net,Clock,Secret"}'
       checks: |
         tools/stage-consumer "$RUNNER_TEMP/consumer"
-        hirsel audit "$RUNNER_TEMP/consumer" --json > "$RUNNER_TEMP/audit.json"
+        hirsel audit "$RUNNER_TEMP/consumer" --locked --json > "$RUNNER_TEMP/audit.json"
         python3 -I tools/check-audit.py "$RUNNER_TEMP/audit.json"
 
   interop:

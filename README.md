@@ -28,7 +28,7 @@ A private CA uses `Roots(pem)` and a matching `Roots=sha256:<digest>` TLS rule.
    Use `StartTls` for a server that advertises STARTTLS and `Implicit` for
    one that starts in TLS. Set `target.port` to the supplied address's port.
    Pass `None`, `Plain(user, password)` or `Login(user, password)` as `auth`.
-2. Pass an envelope sender and recipients with a `smtp.message.Message` to
+2. Pass an envelope sender and recipients with a `mime.Message` from `hirsel.ai/mime@1` to
    `smtp.live.send`. The message has its own From, To and Cc header addresses,
    with optional display names. Provide `date_ms` in UTC milliseconds since
    the Unix epoch, and supply a bracketed Message-ID or let the builder generate one.

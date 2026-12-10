@@ -41,10 +41,15 @@ fn drive(take initial: std.sim.world.World) waits {
 fn serve(take link: Link) -> u64 waits {
     let Link(port: take port, tasks, net, clock, plan: take initial) = take link
     let mut plan = take initial
-    let mut network = std.sim.net.new(
-        std.sim.net.Config(queue_bytes: 64, fragment_bytes: 8, latency_ns: 1))
-    std.sim.net.handshake_as(mut network, string.from("submission.test"),
-        Ok(Handshake(protocol: None, peer: (0, 0, 0, 0))))
+    let mut network = std
+        .sim
+        .net
+        .new(std.sim.net.Config(queue_bytes: 64, fragment_bytes: 8, latency_ns: 1))
+    std.sim.net.handshake_as(
+        mut network,
+        string.from("submission.test"),
+        Ok(Handshake(protocol: None, peer: (0, 0, 0, 0))),
+    )
     std.sim.net.serve(tasks, net, network, mut plan, clock, take port)
 }
 
@@ -144,12 +149,17 @@ fn peer(take work: Peer) waits {
     }
     if script != Implicit {
         if script == AuthStripped {
-            send_all(mut w, b"250-submission.test\r\n250-AUTH PLAIN LOGIN\r\n250 STARTTLS\r\n",
-                until)
+            send_all(
+                mut w,
+                b"250-submission.test\r\n250-AUTH PLAIN LOGIN\r\n250 STARTTLS\r\n",
+                until,
+            )
         } else {
-            send_all(mut w,
+            send_all(
+                mut w,
                 b"250-submission.test\r\n250-SIZE unknown\r\n250-8BITMIME\r\n250 STARTTLS\r\n",
-                until)
+                until,
+            )
         }
         expect(mut r, b"STARTTLS\r\n", until)
         if script == RefusedTls {
@@ -207,11 +217,20 @@ fn peer(take work: Peer) waits {
     eof(mut r, until)
 }
 
-fn fixture(text: String) -> message.Message {
-    let sender = message.Address(mailbox: smtp.Mailbox(address: "from@example.net"), name: None)
-    message.Message(from: take sender, to: list.new(), cc: list.new(), subject: "Fixture",
-        date_ms: 0, message_id: None, text: Some(clone(text)), html: None, attachments: list.new(),
-        extra: list.new())
+fn fixture(text: String) -> mime.Message {
+    let sender = mime.Address(mailbox: "from@example.net", name: None)
+    mime.Message(
+        from: take sender,
+        to: list.new(),
+        cc: list.new(),
+        subject: "Fixture",
+        date_ms: 0,
+        message_id: None,
+        text: Some(clone(text)),
+        html: None,
+        attachments: list.new(),
+        extra: list.new(),
+    )
 }
 
 fn inserted(good: String, control: String, at: u64) -> String {
@@ -239,14 +258,17 @@ fn injection_cases(mut s: live.Session, until: Until) waits {
             let bad = smtp.Mailbox(address: clone(bad_text))
             expect_injection(live.send(mut s, bad, recipients, fixture("plain"), until), From, at)
             list.push(mut recipients, clone(bad))
-            expect_injection(live.send(mut s, good, recipients, fixture("plain"), until), Recipient,
-                at)
+            expect_injection(
+                live.send(mut s, good, recipients, fixture("plain"), until),
+                Recipient,
+                at,
+            )
             list.truncate(mut recipients, 1)
             let mut msg = fixture("plain")
-            msg.from.mailbox = clone(bad)
+            msg.from.mailbox = clone(bad.address)
             expect_injection(live.send(mut s, good, recipients, msg, until), From, at)
-            msg.from.mailbox = clone(good)
-            let display = message.Address(mailbox: clone(bad), name: None)
+            msg.from.mailbox = clone(good.address)
+            let display = mime.Address(mailbox: clone(bad.address), name: None)
             list.push(mut msg.to, clone(display))
             expect_injection(live.send(mut s, good, recipients, msg, until), Recipient, at)
             list.clear(mut msg.to)
@@ -268,12 +290,16 @@ fn injection_cases(mut s: live.Session, until: Until) waits {
             msg.message_id = Some(clone(bad_text))
             expect_injection(live.send(mut s, good, recipients, msg, until), MessageId, at)
             msg.message_id = None
-            list.push(mut msg.attachments,
-                message.Attachment(filename: clone(bad_text), media_type: "text/plain", data: b""))
+            list.push(
+                mut msg.attachments,
+                mime.Attachment(filename: clone(bad_text), media_type: "text/plain", data: b""),
+            )
             expect_injection(live.send(mut s, good, recipients, msg, until), Filename, at)
             list.clear(mut msg.attachments)
-            list.push(mut msg.attachments,
-                message.Attachment(filename: "fixture.txt", media_type: take bad_text, data: b""))
+            list.push(
+                mut msg.attachments,
+                mime.Attachment(filename: "fixture.txt", media_type: take bad_text, data: b""),
+            )
             expect_injection(live.send(mut s, good, recipients, msg, until), HeaderValue, at)
         }
     }
@@ -287,8 +313,11 @@ fn credentials(script: Script) -> smtp.Auth {
     if script == AuthLogin {
         return Login(user: "tim", password: password())
     }
-    if script == AuthPlain || script == AuthRejected || script == AuthStripped || script == NoTls ||
-        script == RefusedTls {
+    if script == AuthPlain
+        || script == AuthRejected
+        || script == AuthStripped
+        || script == NoTls
+        || script == RefusedTls {
         return Plain(user: "tim", password: password())
     }
     None
@@ -300,8 +329,13 @@ fn client(n: Net, at: Addr, c: Clock, script: Script) waits {
     } else {
         StartTls
     }
-    let target = smtp.Target(host: "submission.test", port: at.port, security: mode, trust: System,
-        hello_name: "client.test")
+    let target = smtp.Target(
+        host: "submission.test",
+        port: at.port,
+        security: mode,
+        trust: System,
+        hello_name: "client.test",
+    )
     let until = At(c, DEADLINE)
     if script == InvalidInput {
         for control in ["\r", "\n", "\x00"] {
@@ -375,8 +409,13 @@ fn client(n: Net, at: Addr, c: Clock, script: Script) waits {
         } else {
             "plain\n.\n.."
         }
-        let outcome = live.send(mut s, smtp.Mailbox(address: "from@example.net"), recipients,
-            fixture(text), until)
+        let outcome = live.send(
+            mut s,
+            smtp.Mailbox(address: "from@example.net"),
+            recipients,
+            fixture(text),
+            until,
+        )
         if script == AllRejected {
             match outcome {
                 Error(Rejected(stage: Rcpt, reply: r)) if r.code == 550 => (),
@@ -386,10 +425,14 @@ fn client(n: Net, at: Addr, c: Clock, script: Script) waits {
             let result = result.unwrap(take outcome)
             let accepted = option.unwrap(list.first(result.accepted))
             let (rejected, reply) = option.unwrap(list.first(result.rejected))
-            if list.len(result.accepted) != 1 || list.len(result.rejected) != 1 ||
-                accepted.address != "accepted@example.net" || rejected.address !=
-                "rejected@example.net" || reply.code != 550 || list.len(reply.lines) != 1 ||
-                reply.lines[0] != b"no such user" || result.queue_text != b"queued as fixture" {
+            if list.len(result.accepted) != 1
+                || list.len(result.rejected) != 1
+                || accepted.address != "accepted@example.net"
+                || rejected.address != "rejected@example.net"
+                || reply.code != 550
+                || list.len(reply.lines) != 1
+                || reply.lines[0] != b"no such user"
+                || result.queue_text != b"queued as fixture" {
                 fail("recipient acceptance, peer refusal or queue information changed")
             }
         }
@@ -404,13 +447,27 @@ fn simulate(tasks: Tasks, seed: u64, script: Script) -> u64 waits {
     let plan = std.sim.world.detach(mut world)
     let driver = task.spawn(tasks, bytes 65536, take world, drive)
     let (net, take port) = provide.net(bytes 4096)
-    let link = task.spawn(tasks, bytes 4194304,
-        Link(port: take port, tasks, net, clock, plan: take plan), serve)
-    let (take listener, at) = result.unwrap(
-        host.listen(net, Addr(ip: V4(127, 0, 0, 1), port: 0), 1))
-    let server = task.spawn(tasks, bytes 524288,
-        Peer(listener: take listener, script: script, clock: clock, until: At(clock, DEADLINE +
-        20)), peer)
+    let link = task.spawn(
+        tasks,
+        bytes 4194304,
+        Link(port: take port, tasks, net, clock, plan: take plan),
+        serve,
+    )
+    let (
+        take listener,
+        at,
+    ) = result.unwrap(host.listen(net, Addr(ip: V4(127, 0, 0, 1), port: 0), 1))
+    let server = task.spawn(
+        tasks,
+        bytes 524288,
+        Peer(
+            listener: take listener,
+            script: script,
+            clock: clock,
+            until: At(clock, DEADLINE + 20),
+        ),
+        peer,
+    )
     client(net, at, clock, script)
     result.unwrap(task.join(take server))
     let sends = result.unwrap(task.join(take link))
@@ -439,8 +496,10 @@ pub fn upgrades_then_ehlos_and_supports_implicit_tls(tasks: Tasks, e: Env) -> Re
 }
 
 @test
-pub fn refuses_downgrade_and_honors_the_original_deadline(tasks: Tasks, e: Env) -> Result[(),
-    ()] waits {
+pub fn refuses_downgrade_and_honors_the_original_deadline(
+    tasks: Tasks,
+    e: Env,
+) -> Result[(), ()] waits {
     expect_opaque(tasks, e, NoTls, 0)
     expect_opaque(tasks, e, RefusedTls, 0)
     let _ = simulate(tasks, test_seed(e), Stalled)
@@ -448,16 +507,20 @@ pub fn refuses_downgrade_and_honors_the_original_deadline(tasks: Tasks, e: Env) 
 }
 
 @test
-pub fn reports_recipient_split_and_resets_if_none_accepted(tasks: Tasks, e: Env) -> Result[(),
-    ()] waits {
+pub fn reports_recipient_split_and_resets_if_none_accepted(
+    tasks: Tasks,
+    e: Env,
+) -> Result[(), ()] waits {
     let _ = simulate(tasks, test_seed(e), Partial)
     let _ = simulate(tasks, test_seed(e), AllRejected)
     Ok(())
 }
 
 @test
-pub fn validates_inputs_and_uses_only_post_tls_extensions(tasks: Tasks, e: Env) -> Result[(),
-    ()] waits {
+pub fn validates_inputs_and_uses_only_post_tls_extensions(
+    tasks: Tasks,
+    e: Env,
+) -> Result[(), ()] waits {
     let _ = simulate(tasks, test_seed(e), InvalidInput)
     let _ = simulate(tasks, test_seed(e), OldExtensions)
     let _ = simulate(tasks, test_seed(e), ServerSize)
@@ -465,8 +528,10 @@ pub fn validates_inputs_and_uses_only_post_tls_extensions(tasks: Tasks, e: Env) 
 }
 
 @test
-pub fn authenticates_only_after_tls_and_keeps_the_credential_opaque(tasks: Tasks, e: Env) -> Result[
-    (), ()] waits {
+pub fn authenticates_only_after_tls_and_keeps_the_credential_opaque(
+    tasks: Tasks,
+    e: Env,
+) -> Result[(), ()] waits {
     expect_opaque(tasks, e, AuthPlain, 1)
     expect_opaque(tasks, e, AuthLogin, 1)
     expect_opaque(tasks, e, AuthRejected, 1)

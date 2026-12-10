@@ -25,8 +25,12 @@ pub opaque resource type Session {
 }
 
 fn stream(take reader: ReadHalf, take writer: WriteHalf) -> Stream {
-    Stream(reader: take reader, writer: take writer, buffered: list.with_capacity(READ_CHUNK),
-        at: 0)
+    Stream(
+        reader: take reader,
+        writer: take writer,
+        buffered: list.with_capacity(READ_CHUNK),
+        at: 0,
+    )
 }
 
 fn send_all(mut s: Stream, b: Bytes, until: Until) -> Result[(), smtp.Error] waits {
@@ -52,8 +56,11 @@ fn receive(mut s: Stream, max_receive: u64, until: Until) -> Result[(), smtp.Err
     Ok(())
 }
 
-fn read_reply(mut s: Stream, limits: smtp.Limits, until: Until) -> Result[smtp.Reply,
-    smtp.Error] waits {
+fn read_reply(
+    mut s: Stream,
+    limits: smtp.Limits,
+    until: Until,
+) -> Result[smtp.Reply, smtp.Error] waits {
     let mut parser = reply.new(limits)
     loop {
         if s.at == list.len(s.buffered) {
@@ -65,8 +72,11 @@ fn read_reply(mut s: Stream, limits: smtp.Limits, until: Until) -> Result[smtp.R
     }
 }
 
-fn go_ahead(mut s: Stream, limits: smtp.Limits, until: Until) -> Result[smtp.Reply,
-    smtp.Error] waits {
+fn go_ahead(
+    mut s: Stream,
+    limits: smtp.Limits,
+    until: Until,
+) -> Result[smtp.Reply, smtp.Error] waits {
     let mut single = limits
     single.reply_lines_max = order.min(limits.reply_lines_max, 1)
     let mut parser = reply.new(single)
@@ -79,8 +89,12 @@ fn go_ahead(mut s: Stream, limits: smtp.Limits, until: Until) -> Result[smtp.Rep
     Error(Protocol(ReplyLineLimit))
 }
 
-fn issue(mut s: Stream, l: smtp.Limits, b: Bytes, until: Until) -> Result[smtp.Reply,
-    smtp.Error] waits {
+fn issue(
+    mut s: Stream,
+    l: smtp.Limits,
+    b: Bytes,
+    until: Until,
+) -> Result[smtp.Reply, smtp.Error] waits {
     if s.at != list.len(s.buffered) {
         return Error(Protocol(UnexpectedReply))
     }
@@ -88,8 +102,14 @@ fn issue(mut s: Stream, l: smtp.Limits, b: Bytes, until: Until) -> Result[smtp.R
     read_reply(mut s, l, until)
 }
 
-fn issue_secret(mut s: Stream, l: smtp.Limits, b: Bytes, secrets: List[Secret], marks: List[u64],
-    until: Until) -> Result[smtp.Reply, smtp.Error] waits {
+fn issue_secret(
+    mut s: Stream,
+    l: smtp.Limits,
+    b: Bytes,
+    secrets: List[Secret],
+    marks: List[u64],
+    until: Until,
+) -> Result[smtp.Reply, smtp.Error] waits {
     if s.at != list.len(s.buffered) {
         return Error(Protocol(UnexpectedReply))
     }
@@ -97,8 +117,11 @@ fn issue_secret(mut s: Stream, l: smtp.Limits, b: Bytes, secrets: List[Secret], 
     read_reply(mut s, l, until)
 }
 
-fn require(take answer: smtp.Reply, code: u16, stage: smtp.Stage) -> Result[smtp.Reply,
-    smtp.Error] {
+fn require(
+    take answer: smtp.Reply,
+    code: u16,
+    stage: smtp.Stage,
+) -> Result[smtp.Reply, smtp.Error] {
     if answer.code == code {
         return Ok(take answer)
     }
@@ -147,8 +170,13 @@ fn mechanisms(line: Bytes, from: u64, mut ext: Extensions) {
 }
 
 fn advertised(r: smtp.Reply) -> Result[Extensions, smtp.Error] {
-    let mut ext = Extensions(eight_bit: false, size: false, maximum: None, plain: false,
-        login: false)
+    let mut ext = Extensions(
+        eight_bit: false,
+        size: false,
+        maximum: None,
+        plain: false,
+        login: false,
+    )
     for i in 1u64 .. list.len(r.lines) {
         let line = r.lines[i]
         let n = list.len(line)
@@ -173,26 +201,36 @@ fn advertised(r: smtp.Reply) -> Result[Extensions, smtp.Error] {
             if start == end {
                 continue
             }
-            let limit = std.int.parse_decimal_span(line, start, end,
-                18446744073709551615) ?=> |_| Protocol(InvalidSize)
+            let limit = std.int.parse_decimal_span(line, start, end, 18446744073709551615)
+                ?=> |_| Protocol(InvalidSize)
             if limit != 0 {
-                ext.maximum = Some(match ext.maximum {
-                    Some(previous) => order.min(previous, limit),
-                    None => limit,
-                })
+                ext.maximum = Some(
+                    match ext.maximum {
+                        Some(previous) => order.min(previous, limit),
+                        None => limit,
+                    },
+                )
             }
         }
     }
     Ok(ext)
 }
 
-fn ehlo(mut s: Stream, l: smtp.Limits, wire: Bytes, until: Until) -> Result[smtp.Reply,
-    smtp.Error] waits {
+fn ehlo(
+    mut s: Stream,
+    l: smtp.Limits,
+    wire: Bytes,
+    until: Until,
+) -> Result[smtp.Reply, smtp.Error] waits {
     require(issue(mut s, l, wire, until)?, 250, Ehlo)
 }
 
-fn request_upgrade(take socket: Socket, l: smtp.Limits, hello: Bytes, until: Until) -> Result[
-    Socket, smtp.Error] waits {
+fn request_upgrade(
+    take socket: Socket,
+    l: smtp.Limits,
+    hello: Bytes,
+    until: Until,
+) -> Result[Socket, smtp.Error] waits {
     let (take reader, take writer) = net.split(take socket)
     let mut plain = stream(take reader, take writer)
     let _ = require(read_reply(mut plain, l, until)?, 220, Greeting)?
@@ -228,8 +266,14 @@ fn destination(take b: Bytes, name: String) -> Result[Secret, smtp.Error] {
     }
 }
 
-fn authenticate(mut s: Stream, l: smtp.Limits, name: String, ext: Extensions, auth: smtp.Auth,
-    until: Until) -> Result[(), smtp.Error] waits {
+fn authenticate(
+    mut s: Stream,
+    l: smtp.Limits,
+    name: String,
+    ext: Extensions,
+    auth: smtp.Auth,
+    until: Until,
+) -> Result[(), smtp.Error] waits {
     let mut request: Bytes = list.new()
     let mut marks: List[u64] = list.new()
     let mut secrets: List[Secret] = list.new()
@@ -262,11 +306,43 @@ fn authenticate(mut s: Stream, l: smtp.Limits, name: String, ext: Extensions, au
     Ok(())
 }
 
+fn message_error(error: mime.Error) -> smtp.Error {
+    match error {
+        Injection(field: field, at: at) => {
+            let smtp_field: smtp.Field = match field {
+                From => From,
+                Recipient => Recipient,
+                HeaderName => HeaderName,
+                HeaderValue => HeaderValue,
+                MessageId => MessageId,
+                Filename => Filename,
+            }
+            Injection(field: smtp_field, at: at)
+        },
+        TooLarge(limit: limit) => TooLarge(limit: limit),
+        Unsupported(need) => {
+            let smtp_need: smtp.Need = match need {
+                SmtpUtf8 => SmtpUtf8,
+                DateRange => DateRange,
+                HeaderLine => HeaderLine,
+                AttachmentType => AttachmentType,
+            }
+            Unsupported(smtp_need)
+        },
+    }
+}
+
 /// Uses a caller-resolved address and verifies TLS against the configured hostname.
 /// Authentication runs after the EHLO that follows the TLS handshake, with a mechanism
 /// that reply advertises, or the result is `AuthUnavailable`.
-pub fn open(n: Net, at: Addr, target: smtp.Target, auth: smtp.Auth, limits: smtp.Limits,
-    until: Until) -> Result[Session, smtp.Error] waits {
+pub fn open(
+    n: Net,
+    at: Addr,
+    target: smtp.Target,
+    auth: smtp.Auth,
+    limits: smtp.Limits,
+    until: Until,
+) -> Result[Session, smtp.Error] waits {
     let mut hello: Bytes = list.new()
     command.ehlo(target.hello_name, mut hello)?
     match auth {
@@ -284,8 +360,11 @@ pub fn open(n: Net, at: Addr, target: smtp.Target, auth: smtp.Auth, limits: smtp
         take socket
     }
     let alpn: List[String] = list.new()
-    let (take reader, take writer, _) = tls.connect(n, take upgraded, target.host, target.trust,
-        alpn, until) ?=> |e| Net(e)
+    let (
+        take reader,
+        take writer,
+        _,
+    ) = tls.connect(n, take upgraded, target.host, target.trust, alpn, until) ?=> |e| Net(e)
     let mut secured = stream(take reader, take writer)
     if target.security == Implicit {
         let _ = require(read_reply(mut secured, limits, until)?, 220, Greeting)?
@@ -320,8 +399,13 @@ fn reply_text(answer: smtp.Reply) -> Bytes {
     take text
 }
 
-pub fn send(mut s: Session, from: smtp.Mailbox, to: List[smtp.Mailbox], msg: message.Message,
-    until: Until) -> Result[smtp.Outcome, smtp.Error] waits {
+pub fn send(
+    mut s: Session,
+    from: smtp.Mailbox,
+    to: List[smtp.Mailbox],
+    msg: mime.Message,
+    until: Until,
+) -> Result[smtp.Outcome, smtp.Error] waits {
     if s.state != Idle {
         return Error(Protocol(SessionUnusable))
     }
@@ -340,15 +424,15 @@ pub fn send(mut s: Session, from: smtp.Mailbox, to: List[smtp.Mailbox], msg: mes
         Some(peer) => order.min(l.message_max, peer),
         None => l.message_max,
     }
-    let encoded = message.build(msg, s.extensions.eight_bit, maximum)?
-    let wire_size = list.len(message.wire_bytes(encoded))
+    let encoded = mime.build(msg, s.extensions.eight_bit, maximum) ?=> |error| message_error(error)
+    let wire_size = list.len(mime.wire_bytes(encoded))
     let size = if s.extensions.size {
         Some(wire_size)
     } else {
         None
     }
     let mut request: Bytes = list.new()
-    command.mail(from, size, message.is_eight_bit(encoded), mut request)?
+    command.mail(from, size, mime.is_eight_bit(encoded), mut request)?
     s.state = Unusable
     let mail = issue(mut s.stream, l, request, until)?
     if mail.code != 250 {
@@ -400,8 +484,11 @@ pub fn send(mut s: Session, from: smtp.Mailbox, to: List[smtp.Mailbox], msg: mes
         return Error(Rejected(stage: Body, reply: take queued))
     }
     s.state = Idle
-    Ok(smtp.Outcome(accepted: take accepted, rejected: take rejected,
-        queue_text: reply_text(queued)))
+    Ok(smtp.Outcome(
+        accepted: take accepted,
+        rejected: take rejected,
+        queue_text: reply_text(queued),
+    ))
 }
 
 pub fn reset(mut s: Session, until: Until) -> Result[(), smtp.Error] waits {
