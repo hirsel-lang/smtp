@@ -2,12 +2,12 @@
 pub fn appends_exact_command_bytes_after_validation() -> Result[(), String] {
     let mut out = b"prefix:"
     command.ehlo("mx.example", mut out) ?=> |_| "valid EHLO refused"
-    command.mail(smtp.Mailbox(address: "\"a b\"@example.com"), Some(235), true,
-        mut out) ?=> |_| "valid quoted local part refused"
-    command.rcpt(smtp.Mailbox(address: "a+b@[IPv6:2001:db8::1]"),
-        mut out) ?=> |_| "valid IPv6 literal refused"
-    if out ==
-        b"prefix:EHLO mx.example\r\nMAIL FROM:<\"a b\"@example.com> SIZE=235 BODY=8BITMIME\r\nRCPT TO:<a+b@[IPv6:2001:db8::1]>\r\n" {
+    command.mail(smtp.Mailbox(address: "\"a b\"@example.com"), Some(235), true, mut out)
+        ?=> |_| "valid quoted local part refused"
+    command.rcpt(smtp.Mailbox(address: "a+b@[IPv6:2001:db8::1]"), mut out)
+        ?=> |_| "valid IPv6 literal refused"
+    if out
+        == b"prefix:EHLO mx.example\r\nMAIL FROM:<\"a b\"@example.com> SIZE=235 BODY=8BITMIME\r\nRCPT TO:<a+b@[IPv6:2001:db8::1]>\r\n" {
         Ok(())
     } else {
         Error(hex_text(out))

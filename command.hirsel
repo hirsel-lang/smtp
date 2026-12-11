@@ -1,3 +1,5 @@
+//! Injection-safe SMTP command encoder for envelope and session commands.
+
 fn invalid(field: smtp.Field, at: u64) -> smtp.Error {
     Injection(field: field, at: at)
 }

@@ -1,3 +1,5 @@
+//! SMTP DATA dot-stuffing encoder for MIME messages.
+
 /// Appends at most 4096 wire bytes. The caller supplies the final dot line.
 pub fn stuff(m: mime.Encoded, mut at: u64, mut out: Bytes) {
     let b = mime.wire_bytes(m)

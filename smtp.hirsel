@@ -1,3 +1,5 @@
+//! SMTP message submission types, limits, and security modes over implicit TLS or STARTTLS.
+
 pub type Security: key = StartTls | Implicit
 
 pub type Target: send {

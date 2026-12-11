@@ -1,3 +1,5 @@
+//! Bounded SMTP server reply parser and status code classifier.
+
 pub opaque type Parser {
     limits: smtp.Limits,
     width: u64,
@@ -12,8 +14,16 @@ pub opaque type Parser {
 pub type Step: send = Event(smtp.Reply) | NeedMore
 
 pub fn new(limits: smtp.Limits) -> Parser {
-    Parser(limits: limits, width: 0, code: 0, expected: None, continuation: false, cr: false,
-        line: list.new(), lines: list.new())
+    Parser(
+        limits: limits,
+        width: 0,
+        code: 0,
+        expected: None,
+        continuation: false,
+        cr: false,
+        line: list.new(),
+        lines: list.new(),
+    )
 }
 
 /// Consumes one reply at most. The caller can reuse the parser after an event.

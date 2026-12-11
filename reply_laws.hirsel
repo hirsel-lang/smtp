@@ -46,8 +46,12 @@ pub fn reads_one_reply_at_every_split_and_leaves_the_next_reply() -> Result[(), 
     Ok(())
 }
 
-fn refuses(wire: Bytes, limits: smtp.Limits, why: smtp.Violation, at_wanted: u64) -> Result[(),
-    String] {
+fn refuses(
+    wire: Bytes,
+    limits: smtp.Limits,
+    why: smtp.Violation,
+    at_wanted: u64,
+) -> Result[(), String] {
     let mut p = reply.new(limits)
     let mut at: u64 = 0
     match reply.feed(mut p, wire, mut at) {

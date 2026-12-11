@@ -1,3 +1,5 @@
+//! Live SMTP submission client over implicit TLS and STARTTLS.
+
 const READ_CHUNK: u64 = 4096
 
 type Extensions {
