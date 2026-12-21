@@ -7,6 +7,7 @@ import socket
 import ssl
 import subprocess
 import sys
+import tempfile
 import threading
 from contextlib import ExitStack
 from email import policy
@@ -190,15 +191,18 @@ def main(package, work, store):
             ["hirsel", "build", str(package), "--frozen", "--package-store", str(store), "--set", "build.root_limit=67108864",
              "--grant", "Net=" + ";".join(connect + tls), "--grant", "Clock",
              "--grant", "Stdout",
-             "--grant", f"Secret:password=env:SMTP_INTEROP_PASSWORD to {NAME}",
-             "--grant", f"Secret:wrong=env:SMTP_INTEROP_WRONG_PASSWORD to {NAME}",
+             "--grant", f"Secret:password=file:password.key tls_send({NAME})",
+             "--grant", f"Secret:wrong=file:wrong.key tls_send({NAME})",
              "-o", str(binary)],
             check=True,
         )
-        secrets = {"SMTP_INTEROP_PASSWORD": PASSWORD, "SMTP_INTEROP_WRONG_PASSWORD": WRONG_PASSWORD}
+        secrets = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+        for name, value in [("password.key", PASSWORD), ("wrong.key", WRONG_PASSWORD)]:
+            (secrets / name).write_text(value)
 
         def run(*args):
-            proc = subprocess.run([binary, *args], capture_output=True, timeout=15, env=secrets)
+            proc = subprocess.run([binary.resolve(), *args], capture_output=True, timeout=15,
+                                  cwd=secrets, env={})
             if proc.returncode != 0:
                 raise AssertionError(f"{args[0]} exited {proc.returncode}: {proc.stderr!r}")
             return proc.stdout

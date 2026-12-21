@@ -54,7 +54,7 @@ The password is a `Secret`, so the program never holds its bytes. Grant it to th
 entry for the submission host:
 
 ```
-hirsel run app --grant 'Secret:password=env:SMTP_PASSWORD to smtp.example.com'
+hirsel build app -o submit --grant 'Secret:password=file:smtp.key tls_send(smtp.example.com)'
 ```
 
 The secret's destination patterns must cover `target.host`, or `open` returns
