@@ -18,9 +18,8 @@ concurrency:
 
 jobs:
   laws:
-    uses: hirsel-lang/.github/.github/workflows/package-laws.yml@27f46e447df4de5ff3bb2d15158bbc16a187ea60
+    uses: hirsel-lang/.github/.github/workflows/package-laws.yml@854e8e4ad0c50c3637567632d96903003c388132
     with:
-      package-store: vendor
       tests: |-
         . --grant Tasks --grant Env
       required: |-
@@ -46,7 +45,7 @@ jobs:
           ref: a03116dd644d646ed760ecc7628c8138886d3944
           path: ci-testing
           persist-credentials: false
-      - uses: hirsel-lang/.github/.github/actions/setup-hirsel-direct@27f46e447df4de5ff3bb2d15158bbc16a187ea60
+      - uses: hirsel-lang/.github/.github/actions/setup-hirsel-direct@854e8e4ad0c50c3637567632d96903003c388132
       - name: Prepare the independent consumer
         run: hirsel run ci-testing/tools/consumer --frozen --dir . -- init source/examples/consumer
       - name: Pack smtp
