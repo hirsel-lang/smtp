@@ -38,43 +38,35 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          path: source
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
           repository: hirsel-lang/testing
-          ref: e5cdc5b55c300f0ea3665cba276db0fedf40c428
+          ref: a03116dd644d646ed760ecc7628c8138886d3944
           path: ci-testing
           persist-credentials: false
       - uses: hirsel-lang/.github/.github/actions/setup-hirsel-direct@a64703b894fa2256282d081223bb9d1bc986735d
-      - name: Build the shared consumer checker
-        working-directory: ci-testing/tools/consumer
-        run: hirsel build . --frozen --grant LaunchDir=consumer -o check-tool
+      - name: Prepare the independent consumer
+        run: hirsel run ci-testing/tools/consumer --frozen --dir . -- init source/examples/consumer
       - name: Pack smtp
-        working-directory: .
-        run: |
-          hirsel pack . --frozen --package-store vendor -o examples/consumer/smtp.hpkg > examples/consumer/SMTP.pack
-          hirsel vendor . --package-store vendor -o examples/consumer/vendor
+        run: hirsel pack source --frozen --package-store source/vendor -o consumer/smtp.hpkg > consumer/SMTP.pack
       - name: Stage the example
-        working-directory: .
-        run: ./ci-testing/tools/consumer/check-tool --hirsel-dir=consumer "${{ github.workspace }}/examples/consumer" -- stage SMTP
+        run: hirsel run ci-testing/tools/consumer --frozen --dir consumer -- stage SMTP
       - name: Lock the example offline
-        working-directory: examples/consumer
-        run: hirsel lock . --offline --package-store vendor
+        id: lock
+        run: hirsel lock consumer --offline --package-store source/vendor
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12.12'
       - name: Install the reference SMTP server
-        working-directory: .
         run: >-
-          python -m pip install --only-binary=:all: --require-hashes -r tools/interop/requirements.txt
+          python -m pip install --only-binary=:all: --require-hashes -r source/tools/interop/requirements.txt
       - name: Run the example against local SMTP peers
-        working-directory: examples/consumer
-        run: python -I ../../tools/interop/check.py . smtp-interop
+        run: python -I source/tools/interop/check.py consumer smtp-interop source/vendor
       - name: Audit the packed example
-        if: ${{ !cancelled() }}
-        working-directory: examples/consumer
-        run: hirsel audit . --frozen --package-store vendor --json > audit.json
+        if: ${{ !cancelled() && steps.lock.outcome == 'success' }}
+        run: hirsel audit consumer --frozen --package-store source/vendor --json > consumer/audit.json
       - name: Require each export to keep its declared authority
-        if: ${{ !cancelled() }}
-        working-directory: .
-        run: ./ci-testing/tools/consumer/check-tool --hirsel-dir=consumer "${{ github.workspace }}/examples/consumer" -- audit smtp
+        if: ${{ !cancelled() && steps.lock.outcome == 'success' }}
+        run: hirsel run ci-testing/tools/consumer --frozen --dir consumer -- audit smtp
