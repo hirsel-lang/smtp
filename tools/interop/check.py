@@ -171,6 +171,7 @@ def refusal_peer(listener, received, buffered):
 
 
 def main(package, work):
+    work.mkdir(parents=True, exist_ok=True)
     pem = certificates(work)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(work / "leaf.pem", work / "leaf.key")
@@ -186,7 +187,7 @@ def main(package, work):
         connect = [f"Connect {HOST}/32 {port}-{port}" for port in ports]
         tls = [f"Tls {NAME} {port}-{port} Roots=sha256:{digest}" for port in ports]
         subprocess.run(
-            ["hirsel", "build", str(package), "--locked", "--set", "build.root_limit=67108864",
+            ["hirsel", "build", str(package), "--frozen", "--package-store", "vendor", "--set", "build.root_limit=67108864",
              "--grant", "Net=" + ";".join(connect + tls), "--grant", "Clock",
              "--grant", "Stdout",
              "--grant", f"Secret:password=env:SMTP_INTEROP_PASSWORD to {NAME}",
@@ -236,4 +237,4 @@ def main(package, work):
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve())
+    main(Path(sys.argv[1]), Path(sys.argv[2]))

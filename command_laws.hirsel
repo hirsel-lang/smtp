@@ -119,6 +119,6 @@ pub fn auth_messages_match_hand_derived_rfc_4616_vectors() -> Result[(), String]
 
 fn hex_text(b: Bytes) -> String {
     let mut text = string.new()
-    std.hex.encode(mut text, b)
+    std.hex.encode_to(mut text, b)
     take text
 }

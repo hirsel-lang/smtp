@@ -13,8 +13,8 @@ pub type Target: send {
 /// The password is a sealed secret whose `tls_send` patterns must cover `Target.host`.
 pub type Auth: send =
     None
-    | Plain(user: String, password: Secret)
-    | Login(user: String, password: Secret)
+    | Plain(user: String, password: Secret[Bytes])
+    | Login(user: String, password: Secret[Bytes])
 
 pub type Limits: send {
     reply_line_max: u64,

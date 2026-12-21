@@ -2,9 +2,9 @@ name: Package laws
 
 on:
   pull_request:
+    branches: [main]
   push:
     branches: [main]
-    tags: ['v*']
   schedule:
     - cron: '40 3 * * *'
   workflow_dispatch:
@@ -18,30 +18,63 @@ concurrency:
 
 jobs:
   laws:
-    uses: hirsel-lang/.github/.github/workflows/package-laws.yml@eeeda9776ad1305c35e17d9a0a47b491930e57c1
+    uses: hirsel-lang/.github/.github/workflows/package-laws.yml@11b0538f2a0a177f1e6dff9fa81c74cca3e28200
     with:
-      allow: '{".":"Net,Clock,Secret"}'
-      checks: |
-        tools/stage-consumer "$RUNNER_TEMP/consumer"
-        hirsel audit "$RUNNER_TEMP/consumer" --locked --json > "$RUNNER_TEMP/audit.json"
-        python3 -I tools/check-audit.py "$RUNNER_TEMP/audit.json"
+      package-store: vendor
+      tests: |-
+        . --grant Tasks --grant Env
+      required: |-
+        hirsel.ai/smtp@2/reply_laws/rfc5321_server_transcripts
+      floors: '{". --grant Tasks --grant Env":12}'
+      corpus: |-
+        . --grant Tasks --grant Env --exact hirsel.ai/smtp@2/reply_laws/rfc5321_server_transcripts
+      corpus-required: |-
+        hirsel.ai/smtp@2/reply_laws/rfc5321_server_transcripts
+      corpus-floors: '{". --grant Tasks --grant Env --exact hirsel.ai/smtp@2/reply_laws/rfc5321_server_transcripts":1}'
 
-  interop:
+  consumer:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: hirsel-lang/.github/.github/actions/setup-hirsel-github@4c1aaa178ef5ca2d752575631d38dc0d44d7dcda
+      - uses: actions/checkout@v4
+        with:
+          repository: hirsel-lang/testing
+          ref: e5cdc5b55c300f0ea3665cba276db0fedf40c428
+          path: ci-testing
+          persist-credentials: false
+      - uses: hirsel-lang/.github/.github/actions/setup-hirsel-direct@a64703b894fa2256282d081223bb9d1bc986735d
+      - name: Build the shared consumer checker
+        working-directory: ci-testing/tools/consumer
+        run: hirsel build . --frozen --grant LaunchDir=consumer -o check-tool
+      - name: Pack smtp
+        working-directory: .
+        run: |
+          hirsel pack . --frozen --package-store vendor -o examples/consumer/smtp.hpkg > examples/consumer/SMTP.pack
+          hirsel vendor . --package-store vendor -o examples/consumer/vendor
+      - name: Stage the example
+        working-directory: .
+        run: ./ci-testing/tools/consumer/check-tool --hirsel-dir=consumer "${{ github.workspace }}/examples/consumer" -- stage SMTP
+      - name: Lock the example offline
+        working-directory: examples/consumer
+        run: hirsel lock . --offline --package-store vendor
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12.12'
       - name: Install the reference SMTP server
-        run: |
+        working-directory: .
+        run: >-
           python -m pip install --only-binary=:all: --require-hashes -r tools/interop/requirements.txt
-      - name: Run the packed example against local SMTP peers
-        run: |
-          tools/stage-consumer "$RUNNER_TEMP/consumer"
-          mkdir "$RUNNER_TEMP/smtp-interop"
-          python -I tools/interop/check.py "$RUNNER_TEMP/consumer" "$RUNNER_TEMP/smtp-interop"
+      - name: Run the example against local SMTP peers
+        working-directory: examples/consumer
+        run: python -I ../../tools/interop/check.py . smtp-interop
+      - name: Audit the packed example
+        if: ${{ !cancelled() }}
+        working-directory: examples/consumer
+        run: hirsel audit . --frozen --package-store vendor --json > audit.json
+      - name: Require each export to keep its declared authority
+        if: ${{ !cancelled() }}
+        working-directory: .
+        run: ./ci-testing/tools/consumer/check-tool --hirsel-dir=consumer "${{ github.workspace }}/examples/consumer" -- audit smtp

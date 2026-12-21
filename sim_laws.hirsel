@@ -305,7 +305,7 @@ fn injection_cases(mut s: live.Session, until: Until) waits {
     }
 }
 
-fn password() -> Secret {
+fn password() -> Secret[Bytes] {
     result.unwrap(secret.seal(b"tanstaaftanstaaf", "tls_send(submission.test)"))
 }
 
@@ -351,7 +351,8 @@ fn client(n: Net, at: Addr, c: Clock, script: Script) waits {
                 let user = inserted("tim", control, i)
                 let plain: smtp.Auth = Plain(user: clone(user), password: password())
                 let login: smtp.Auth = Login(user: take user, password: password())
-                for auth in [take plain, take login] {
+                let methods: List[smtp.Auth] = [take plain, take login]
+                for auth in methods {
                     match live.open(n, at, target, auth, smtp.limits(), until) {
                         Error(Injection(field: User, at: offset)) if offset == i => (),
                         _ => fail("invalid user name was not refused before connect"),
@@ -541,6 +542,6 @@ pub fn authenticates_only_after_tls_and_keeps_the_credential_opaque(
 
 fn hex_text(b: Bytes) -> String {
     let mut text = string.new()
-    std.hex.encode(mut text, b)
+    std.hex.encode_to(mut text, b)
     take text
 }

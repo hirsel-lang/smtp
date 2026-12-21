@@ -101,7 +101,7 @@ pub fn mail(
     list.push(mut out, b'>')
     if let Some(n) = size {
         let mut text = string.from(" SIZE=")
-        string.push_u64(mut text, n)
+        string.push(mut text, "\(n)")
         list.append(mut out, string.as_bytes(text))
     }
     if eight_bit {

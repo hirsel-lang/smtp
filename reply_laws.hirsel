@@ -75,7 +75,104 @@ pub fn refuses_invalid_reply_framing_at_the_first_offending_byte() -> Result[(),
 }
 
 fn hex_text(b: Bytes) -> String {
-    let mut text = string.new()
-    std.hex.encode(mut text, b)
-    take text
+    std.hex.encode(b)
+}
+
+@test
+pub fn rfc5321_server_transcripts() -> Result[(), String] {
+    let events: List[
+        (Bytes, u16, List[Bytes]),
+    ] = [
+        (
+            b"220 foo.com Simple Mail Transfer Service Ready\r\n",
+            220,
+            [b"foo.com Simple Mail Transfer Service Ready"],
+        ),
+        (
+            b"250-foo.com greets bar.com\r\n250-8BITMIME\r\n250-SIZE\r\n250-DSN\r\n250 HELP\r\n",
+            250,
+            [b"foo.com greets bar.com", b"8BITMIME", b"SIZE", b"DSN", b"HELP"],
+        ),
+        (b"250 OK\r\n", 250, [b"OK"]),
+        (b"550 No such user here\r\n", 550, [b"No such user here"]),
+        (
+            b"354 Start mail input; end with <CRLF>.<CRLF>\r\n",
+            354,
+            [b"Start mail input; end with <CRLF>.<CRLF>"],
+        ),
+        (
+            b"221 foo.com Service closing transmission channel\r\n",
+            221,
+            [b"foo.com Service closing transmission channel"],
+        ),
+        (
+            b"220 xyz.com Simple Mail Transfer Service Ready\r\n",
+            220,
+            [b"xyz.com Simple Mail Transfer Service Ready"],
+        ),
+        (b"250 xyz.com is on the air\r\n", 250, [b"xyz.com is on the air"]),
+        (
+            b"250-foo.com greets bar.com\r\n250-8BITMIME\r\n250-SIZE\r\n250-DSN\r\n250-VRFY\r\n250 HELP\r\n",
+            250,
+            [b"foo.com greets bar.com", b"8BITMIME", b"SIZE", b"DSN", b"VRFY", b"HELP"],
+        ),
+        (b"250 Mark Crispin <Admin.MRC@foo.com>\r\n", 250, [b"Mark Crispin <Admin.MRC@foo.com>"]),
+    ]
+    let mut p = reply.new(smtp.limits())
+    let mut wire: Bytes = list.new()
+    let order = [
+        0u64,
+        1u64,
+        2u64,
+        2u64,
+        3u64,
+        2u64,
+        4u64,
+        2u64,
+        5u64,
+        0u64,
+        1u64,
+        2u64,
+        2u64,
+        3u64,
+        2u64,
+        5u64,
+        0u64,
+        1u64,
+        2u64,
+        2u64,
+        4u64,
+        2u64,
+        5u64,
+        6u64,
+        7u64,
+        2u64,
+        2u64,
+        4u64,
+        2u64,
+        5u64,
+        0u64,
+        8u64,
+        9u64,
+        2u64,
+        2u64,
+        4u64,
+        2u64,
+        5u64,
+    ]
+    for i in order {
+        let (raw, _, _) = view events[i]
+        list.append(mut wire, raw)
+    }
+    let mut at = 0u64
+    let mut end = 0u64
+    for i in order {
+        let (raw, code, lines) = view events[i]
+        end += list.len(raw)
+        match reply.feed(mut p, wire, mut at) {
+            Ok(Event(r)) if r.code == code && r.lines == lines && at == end => (),
+            _ => return Error(hex_text(raw)),
+        }
+    }
+    Ok(())
 }

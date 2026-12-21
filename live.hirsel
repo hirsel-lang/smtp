@@ -108,14 +108,14 @@ fn issue_secret(
     mut s: Stream,
     l: smtp.Limits,
     b: Bytes,
-    secrets: List[Secret],
+    secrets: List[Secret[Bytes]],
     marks: List[u64],
     until: Until,
 ) -> Result[smtp.Reply, smtp.Error] waits {
     if s.at != list.len(s.buffered) {
         return Error(Protocol(UnexpectedReply))
     }
-    tls.send_secret(mut s.writer, b, secrets, marks, until) ?=> |e| Net(e)
+    tls.send_secret(mut s.writer, b, secrets, marks, until) ?=> |e| Net(e.cause)
     read_reply(mut s, l, until)
 }
 
@@ -257,7 +257,7 @@ fn request_upgrade(
     }
 }
 
-fn destination(take b: Bytes, name: String) -> Result[Secret, smtp.Error] {
+fn destination(take b: Bytes, name: String) -> Result[Secret[Bytes], smtp.Error] {
     let mut uses = string.from("tls_send(")
     string.push(mut uses, name)
     string.push(mut uses, ")")
@@ -278,7 +278,7 @@ fn authenticate(
 ) -> Result[(), smtp.Error] waits {
     let mut request: Bytes = list.new()
     let mut marks: List[u64] = list.new()
-    let mut secrets: List[Secret] = list.new()
+    let mut secrets: List[Secret[Bytes]] = list.new()
     match auth {
         None => return Ok(()),
         Plain(user, password) => {

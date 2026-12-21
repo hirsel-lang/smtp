@@ -38,7 +38,7 @@ fn exit_error(status: u8) -> Exit {
     Exit(status: status)
 }
 
-fn credentials(mode: String, password: Secret, wrong: Secret) -> smtp.Auth {
+fn credentials(mode: String, password: Secret[Bytes], wrong: Secret[Bytes]) -> smtp.Auth {
     if mode == "starttls-login" || mode == "implicit-login" {
         return Login(user: "tim", password: secret.share(password))
     }
@@ -56,8 +56,8 @@ pub fn main(
     n: Net,
     c: Clock,
     out: Stdout,
-    password: Secret,
-    wrong: Secret,
+    password: Secret[Bytes],
+    wrong: Secret[Bytes],
 ) -> Result[(), Exit] waits {
     let Some(mode) = args.get(argv, 0) else {
         return Error(exit_error(2))
