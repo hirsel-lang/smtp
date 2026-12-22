@@ -42,7 +42,7 @@ pub fn feed(mut p: Parser, input: Bytes, mut at: u64) -> Result[Step, smtp.Error
             if b != 10 {
                 return Error(Protocol(BareCr))
             }
-            if p.width < 6 {
+            if p.width < 5 {
                 return Error(Protocol(ReplySeparator))
             }
             list.push(mut p.lines, replace(mut p.line, list.new()))
@@ -57,6 +57,10 @@ pub fn feed(mut p: Parser, input: Bytes, mut at: u64) -> Result[Step, smtp.Error
         } else if b == 10 {
             return Error(Protocol(BareLf))
         } else if b == 13 {
+            // RFC 5321 section 4.2.1 lets the final line omit the space.
+            if p.width == 4 {
+                p.continuation = false
+            }
             p.cr = true
         } else if p.width <= 3 {
             if !std.int.is_ascii_digit(b) || (p.width == 1 && (b < b'2' || b > b'5')) {

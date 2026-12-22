@@ -545,3 +545,345 @@ fn hex_text(b: Bytes) -> String {
     std.hex.encode_to(mut text, b)
     take text
 }
+
+/// One turn of a scripted server. An empty request sends without reading, "." reads a
+/// whole message and "*" reads until the client leaves.
+type Step: send {
+    request: Bytes,
+    reply: Bytes,
+}
+
+type Actor: send {
+    listener: Listener,
+    steps: List[Step],
+    stop: u64,
+    drip: bool,
+    dots: u64,
+    until: Until,
+}
+
+const LONG_DEADLINE: u64 = 100000000
+
+fn drain(mut r: ReadHalf, until: Until) waits {
+    let mut received: Bytes = list.with_capacity(4096)
+    loop {
+        list.clear(mut received)
+        match host.recv_bounded(mut r, mut received, 4096, until) {
+            Ok(n) if n != 0 => (),
+            _ => return,
+        }
+    }
+}
+
+fn act(take work: Actor) waits {
+    let Actor(listener: take bound, steps, stop, drip, dots, until) = take work
+    let mut listener = take bound
+    let (take socket, _) = result.unwrap(host.accept(mut listener, until))
+    let (take reader, take writer) = net.split(take socket)
+    let mut r = take reader
+    let mut w = take writer
+    let mut left = stop
+    for step in steps {
+        if step.request == b"." {
+            while read_line(mut r, until) != b"\r\n" {}
+            expect(mut r, b"plain\r\n", until)
+            for _ in 0u64 .. dots {
+                expect(mut r, b"..\r\n", until)
+            }
+            expect(mut r, b".\r\n", until)
+        } else if step.request == b"*" {
+            drain(mut r, until)
+            return
+        } else if list.len(step.request) != 0 {
+            expect(mut r, step.request, until)
+        }
+        let n = order.min(left, list.len(step.reply))
+        if drip {
+            for i in 0u64 .. n {
+                send_all(mut w, list.slice(step.reply, i, i + 1), until)
+            }
+        } else {
+            send_all(mut w, list.slice(step.reply, 0, n), until)
+        }
+        left -= n
+        if n < list.len(step.reply) {
+            return
+        }
+    }
+    eof(mut r, until)
+}
+
+type Talk: key + send = Deliver | Refusals
+
+fn mailbox(address: String) -> smtp.Mailbox {
+    smtp.Mailbox(address: clone(address))
+}
+
+fn unusable(mut s: live.Session, reset_too: bool, until: Until) waits {
+    let to: List[smtp.Mailbox] = [mailbox("a@example.net")]
+    match live.send(mut s, mailbox("from@example.net"), to, fixture("plain"), until) {
+        Error(Protocol(SessionUnusable)) => (),
+        _ => fail("a broken session accepted another message"),
+    }
+    if reset_too {
+        match live.reset(mut s, until) {
+            Error(Protocol(SessionUnusable)) => (),
+            _ => fail("a broken session was reset"),
+        }
+    }
+}
+
+fn dotted(dots: u64) -> String {
+    let mut text = string.from("plain")
+    for _ in 0u64 .. dots {
+        string.push(mut text, "\n.")
+    }
+    take text
+}
+
+/// Send two messages and quit, counting the messages the client reports as queued.
+fn deliver(
+    n: Net,
+    target: smtp.Target,
+    at: Addr,
+    dots: u64,
+    mut queued: u64,
+    until: Until,
+) -> Result[(), smtp.Error] waits {
+    let mut s = live.open(n, at, target, None, smtp.limits(), until)?
+    let to: List[smtp.Mailbox] = [mailbox("a@example.net"), mailbox("b@example.net")]
+    for i in 0u64 .. 2 {
+        match live.send(mut s, mailbox("from@example.net"), to, fixture(dotted(dots)), until) {
+            Ok(outcome) => {
+                let text = if i == 0 {
+                    b"2.0.0\r\nqueued"
+                } else {
+                    b""
+                }
+                if list.len(outcome.accepted) != i + 1
+                    || list.len(outcome.rejected) != 1 - i
+                    || i == 0 && outcome.rejected[0].1.lines != [b"5.1.1 no", b"such user"]
+                    || outcome.queue_text != text {
+                    fail("recipient or queue replies changed")
+                }
+                queued += 1
+            },
+            Error(take e) => {
+                unusable(mut s, true, until)
+                return Error(take e)
+            },
+        }
+    }
+    live.quit(take s, until)
+}
+
+/// Every refusal the server can give, in the order `refusal_steps` scripts them.
+fn refusals(n: Net, target: smtp.Target, at: Addr, until: Until) waits {
+    let mut s = result.unwrap(live.open(n, at, target, None, smtp.limits(), until))
+    let from = mailbox("from@example.net")
+    let to: List[smtp.Mailbox] = [mailbox("a@example.net")]
+    match live.send(mut s, from, to, fixture("plain"), until) {
+        Error(Rejected(stage: Mail, reply: r)) if r.code == 451 => (),
+        _ => fail("MAIL refusal"),
+    }
+    match live.send(mut s, from, to, fixture("plain"), until) {
+        Error(Rejected(stage: Data, reply: r)) if r.code == 554 => (),
+        _ => fail("DATA refusal"),
+    }
+    unusable(mut s, false, until)
+    result.unwrap(live.reset(mut s, until))
+    match live.send(mut s, from, to, fixture("plain"), until) {
+        Error(Rejected(stage: Body, reply: r)) if r.code == 552 && list.len(r.lines) == 2 => (),
+        _ => fail("message refusal"),
+    }
+    match live.send(mut s, from, to, fixture("plain"), until) {
+        Error(Rejected(stage: Rcpt, reply: r)) if r.code == 421 => (),
+        _ => fail("closing reply"),
+    }
+    unusable(mut s, true, until)
+}
+
+/// Run one scripted dialogue. The server closes after `stop` reply bytes.
+fn play(
+    tasks: Tasks,
+    seed: u64,
+    steps: List[Step],
+    stop: u64,
+    drip: bool,
+    dots: u64,
+    talk: Talk,
+    mut queued: u64,
+) -> Result[(), smtp.Error] waits {
+    let (initial, clock) = std.sim.world.new(seed, 0, 0)
+    let mut world = take initial
+    let plan = std.sim.world.detach(mut world)
+    let driver = task.spawn(tasks, bytes 65536, take world, drive)
+    let (net, take port) = provide.net(bytes 4096)
+    let link = task.spawn(
+        tasks,
+        bytes 4194304,
+        Link(port: take port, tasks, net, clock, plan: take plan),
+        serve,
+    )
+    let (
+        take listener,
+        at,
+    ) = result.unwrap(host.listen(net, Addr(ip: V4(127, 0, 0, 1), port: 0), 1))
+    let until = At(clock, LONG_DEADLINE)
+    let server = task.spawn(
+        tasks,
+        bytes 524288,
+        Actor(listener: take listener, steps: clone(steps), stop, drip, dots, until),
+        act,
+    )
+    let target = smtp.Target(
+        host: "submission.test",
+        port: at.port,
+        security: Implicit,
+        trust: System,
+        hello_name: "client.test",
+    )
+    let mut outcome: Result[(), smtp.Error] = Ok(())
+    if talk == Deliver {
+        outcome = deliver(net, target, at, dots, mut queued, until)
+    } else {
+        refusals(net, target, at, until)
+    }
+    result.unwrap(task.join(take server))
+    let _ = result.unwrap(task.join(take link))
+    result.unwrap(task.join(take driver))
+    take outcome
+}
+
+fn delivery_steps() -> List[Step] {
+    [
+        Step(request: b"", reply: b"220-submission.test\r\n220 ready\r\n"),
+        Step(
+            request: b"EHLO client.test\r\n",
+            reply: b"250-submission.test\r\n250-PIPELINING\r\n250 8BITMIME\r\n",
+        ),
+        Step(request: b"MAIL FROM:<from@example.net>\r\n", reply: b"250 2.1.0 ok\r\n"),
+        Step(request: b"RCPT TO:<a@example.net>\r\n", reply: b"250-2.1.5\r\n250 ok\r\n"),
+        Step(request: b"RCPT TO:<b@example.net>\r\n", reply: b"550-5.1.1 no\r\n550 such user\r\n"),
+        Step(request: b"DATA\r\n", reply: b"354 go\r\n"),
+        Step(request: b".", reply: b"250-2.0.0\r\n250 queued\r\n"),
+        Step(request: b"MAIL FROM:<from@example.net>\r\n", reply: b"250\r\n"),
+        Step(request: b"RCPT TO:<a@example.net>\r\n", reply: b"250\r\n"),
+        Step(request: b"RCPT TO:<b@example.net>\r\n", reply: b"250\r\n"),
+        Step(request: b"DATA\r\n", reply: b"354\r\n"),
+        Step(request: b".", reply: b"250\r\n"),
+        Step(request: b"QUIT\r\n", reply: b"221\r\n"),
+    ]
+}
+
+@test
+pub fn two_messages_survive_split_and_multiline_replies(
+    tasks: Tasks,
+    e: Env,
+) -> Result[(), ()] waits {
+    for drip in [false, true] {
+        let mut queued = 0u64
+        // 3000 stuffed lines cross the client's 4096-byte chunks.
+        let outcome = play(
+            tasks,
+            test_seed(e),
+            delivery_steps(),
+            100000,
+            drip,
+            3000,
+            Deliver,
+            mut queued,
+        )
+        result.unwrap(take outcome)
+        assert(queued == 2)
+    }
+    Ok(())
+}
+
+@test
+pub fn a_connection_cut_after_any_reply_byte_never_reports_delivery(
+    tasks: Tasks,
+    e: Env,
+) -> Result[(), ()] waits {
+    let steps = delivery_steps()
+    let mut total = 0u64
+    let mut first = 0u64
+    let mut second = 0u64
+    for i in 0u64 .. list.len(steps) {
+        total += list.len(steps[i].reply)
+        if i == 6 {
+            first = total
+        }
+        if i == 11 {
+            second = total
+        }
+    }
+    for stop in 0u64 .. total {
+        let mut queued = 0u64
+        match play(tasks, test_seed(e), steps, stop, false, 1, Deliver, mut queued) {
+            Error(Protocol(IncompleteReply)) | Error(Net(Reset)) => (),
+            _ => fail("cut at \(stop) was not reported as a lost connection"),
+        }
+        let expected = if stop >= second {
+            2u64
+        } else if stop >= first {
+            1u64
+        } else {
+            0u64
+        }
+        if queued != expected {
+            fail("cut at \(stop) reported the wrong number of deliveries")
+        }
+    }
+    Ok(())
+}
+
+@test
+pub fn a_doubled_reply_never_becomes_a_delivery(tasks: Tasks, e: Env) -> Result[(), ()] waits {
+    // The network splits reads at random, so the stray reply can arrive with its twin
+    // or after the client's next command.
+    for at in 7u64 .. 10 {
+        for seed in 0u64 .. 16 {
+            let mut steps = delivery_steps()
+            steps[at].reply = b"250\r\n250\r\n"
+            list.truncate(mut steps, at + 1)
+            list.push(mut steps, Step(request: b"*", reply: b""))
+            let mut queued = 0u64
+            match play(tasks, test_seed(e) + seed, steps, 100000, false, 1, Deliver, mut queued) {
+                Error(Protocol(UnexpectedReply)) | Error(Net(TimedOut)) if queued == 1 => (),
+                Error(Rejected(stage: Data, reply: _)) if queued == 1 => (),
+                _ => fail("a stray reply was taken for a delivery"),
+            }
+        }
+    }
+    Ok(())
+}
+
+@test
+pub fn refusals_at_each_stage_leave_the_documented_session_state(
+    tasks: Tasks,
+    e: Env,
+) -> Result[(), ()] waits {
+    let mail = b"MAIL FROM:<from@example.net>\r\n"
+    let rcpt = b"RCPT TO:<a@example.net>\r\n"
+    let steps: List[
+        Step,
+    ] = [
+        Step(request: b"", reply: b"220 ready\r\n"),
+        Step(request: b"EHLO client.test\r\n", reply: b"250 submission.test\r\n"),
+        Step(request: clone(mail), reply: b"451 4.3.0 later\r\n"),
+        Step(request: clone(mail), reply: b"250 ok\r\n"),
+        Step(request: clone(rcpt), reply: b"250 ok\r\n"),
+        Step(request: b"DATA\r\n", reply: b"554 no\r\n"),
+        Step(request: b"RSET\r\n", reply: b"250 ok\r\n"),
+        Step(request: clone(mail), reply: b"250 ok\r\n"),
+        Step(request: clone(rcpt), reply: b"250 ok\r\n"),
+        Step(request: b"DATA\r\n", reply: b"354 go\r\n"),
+        Step(request: b".", reply: b"552-too\r\n552 big\r\n"),
+        Step(request: clone(mail), reply: b"250 ok\r\n"),
+        Step(request: clone(rcpt), reply: b"421 closing\r\n"),
+    ]
+    let mut queued = 0u64
+    result.unwrap(play(tasks, test_seed(e), steps, 100000, false, 0, Refusals, mut queued))
+    Ok(())
+}

@@ -68,6 +68,9 @@ pub fn refuses_invalid_reply_framing_at_the_first_offending_byte() -> Result[(),
     refuses(b"250 a\rX", limits, BareCr, 7)?
     refuses(b"600 x\r\n", limits, ReplyCode, 1)?
     refuses(b"250:x\r\n", limits, ReplySeparator, 4)?
+    refuses(b"\r\n", limits, ReplySeparator, 2)?
+    refuses(b"25\r\n", limits, ReplySeparator, 4)?
+    refuses(b"250-a\r\n25\r\n", limits, ReplySeparator, 11)?
     limits.reply_line_max = 6
     refuses(b"250 a\r\n", limits, ReplyLineLimit, 7)?
     limits.reply_lines_max = 1
@@ -116,6 +119,9 @@ pub fn rfc5321_server_transcripts() -> Result[(), String] {
             250,
             [b"foo.com greets bar.com", b"8BITMIME", b"SIZE", b"DSN", b"VRFY", b"HELP"],
         ),
+        // RFC 5321 section 4.2.1 has clients accept a final line without its space.
+        (b"250\r\n", 250, [b""]),
+        (b"250-first\r\n250\r\n", 250, [b"first", b""]),
         (b"250 Mark Crispin <Admin.MRC@foo.com>\r\n", 250, [b"Mark Crispin <Admin.MRC@foo.com>"]),
     ]
     let mut p = reply.new(smtp.limits())

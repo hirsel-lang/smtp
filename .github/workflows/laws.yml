@@ -23,8 +23,23 @@ jobs:
       tests: |-
         . --grant Tasks --grant Env
       required: |-
+        hirsel.ai/smtp@2/command_laws/appends_exact_command_bytes_after_validation
+        hirsel.ai/smtp@2/command_laws/auth_messages_match_hand_derived_rfc_4616_vectors
+        hirsel.ai/smtp@2/command_laws/invalid_commands_leave_the_destination_bytes_untouched
+        hirsel.ai/smtp@2/message_laws/dots_round_trip_without_an_early_data_terminator
+        hirsel.ai/smtp@2/reply_laws/reads_one_reply_at_every_split_and_leaves_the_next_reply
+        hirsel.ai/smtp@2/reply_laws/refuses_invalid_reply_framing_at_the_first_offending_byte
         hirsel.ai/smtp@2/reply_laws/rfc5321_server_transcripts
-      floors: '{". --grant Tasks --grant Env":12}'
+        hirsel.ai/smtp@2/sim_laws/a_connection_cut_after_any_reply_byte_never_reports_delivery
+        hirsel.ai/smtp@2/sim_laws/a_doubled_reply_never_becomes_a_delivery
+        hirsel.ai/smtp@2/sim_laws/authenticates_only_after_tls_and_keeps_the_credential_opaque
+        hirsel.ai/smtp@2/sim_laws/refusals_at_each_stage_leave_the_documented_session_state
+        hirsel.ai/smtp@2/sim_laws/refuses_downgrade_and_honors_the_original_deadline
+        hirsel.ai/smtp@2/sim_laws/reports_recipient_split_and_resets_if_none_accepted
+        hirsel.ai/smtp@2/sim_laws/two_messages_survive_split_and_multiline_replies
+        hirsel.ai/smtp@2/sim_laws/upgrades_then_ehlos_and_supports_implicit_tls
+        hirsel.ai/smtp@2/sim_laws/validates_inputs_and_uses_only_post_tls_extensions
+      floors: '{". --grant Tasks --grant Env":16}'
       corpus: |-
         . --grant Tasks --grant Env --exact hirsel.ai/smtp@2/reply_laws/rfc5321_server_transcripts
       corpus-required: |-
