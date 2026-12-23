@@ -6,7 +6,7 @@ the TLS verification name and one absolute deadline per operation.
 
 ## Build and bind
 
-Install Hirsel `v0.4.2-pre`. Run `hirsel pack . --locked -o smtp.hpkg` and use
+Needs Hirsel 0.5.0 or later. Run `hirsel pack . --locked -o smtp.hpkg` and use
 the reported content root in the dependency row.
 
 ```
