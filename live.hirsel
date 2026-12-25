@@ -36,16 +36,13 @@ fn stream(take reader: ReadHalf, take writer: WriteHalf) -> Stream {
 }
 
 fn send_all(mut s: Stream, b: Bytes, until: Until) -> Result[(), smtp.Error] waits {
-    let end = list.len(b)
-    let mut at: u64 = 0
-    while at < end {
-        let n = host.send_pair(mut s.writer, list.slice(b, at, end), b"", until) ?=> |e| Net(e)
-        if n == 0 {
-            return Error(Net(Reset))
-        }
-        at += n
+    match std.net.send_all(mut s.writer, b, b"", until) {
+        Ok(()) => Ok(()),
+        Error(e) => match e.cause {
+            Network(cause) => Error(Net(cause)),
+            ShortWrite => Error(Net(Reset)),
+        },
     }
-    Ok(())
 }
 
 fn receive(mut s: Stream, max_receive: u64, until: Until) -> Result[(), smtp.Error] waits {

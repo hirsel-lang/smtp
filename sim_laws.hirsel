@@ -54,14 +54,8 @@ fn serve(take link: Link) -> u64 waits {
 }
 
 fn send_all(mut w: WriteHalf, data: Bytes, until: Until) waits {
-    let end = list.len(data)
-    let mut at: u64 = 0
-    while at < end {
-        let n = result.unwrap(host.send_pair(mut w, list.slice(data, at, end), b"", until))
-        if n == 0 {
-            fail("scripted peer could not send")
-        }
-        at += n
+    if let Error(_) = std.net.send_all(mut w, data, b"", until) {
+        fail("scripted peer could not send")
     }
 }
 
@@ -81,7 +75,7 @@ fn read_line(mut r: ReadHalf, until: Until) -> Bytes waits {
 fn expect(mut r: ReadHalf, data: Bytes, until: Until) waits {
     let actual = read_line(mut r, until)
     if actual != data {
-        fail(hex_text(actual))
+        fail(std.hex.encode(actual))
     }
 }
 
@@ -538,12 +532,6 @@ pub fn authenticates_only_after_tls_and_keeps_the_credential_opaque(
     expect_opaque(tasks, e, AuthRejected, 1)
     expect_opaque(tasks, e, AuthStripped, 0)
     Ok(())
-}
-
-fn hex_text(b: Bytes) -> String {
-    let mut text = string.new()
-    std.hex.encode_to(mut text, b)
-    take text
 }
 
 /// One turn of a scripted server. An empty request sends without reading, "." reads a

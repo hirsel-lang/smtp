@@ -10,7 +10,7 @@ pub fn appends_exact_command_bytes_after_validation() -> Result[(), String] {
         == b"prefix:EHLO mx.example\r\nMAIL FROM:<\"a b\"@example.com> SIZE=235 BODY=8BITMIME\r\nRCPT TO:<a+b@[IPv6:2001:db8::1]>\r\n" {
         Ok(())
     } else {
-        Error(hex_text(out))
+        Error(std.hex.encode(out))
     }
 }
 
@@ -108,17 +108,11 @@ fn auth_messages(user: String, password: Bytes) -> Result[Bytes, String] {
 pub fn auth_messages_match_hand_derived_rfc_4616_vectors() -> Result[(), String] {
     let first = auth_messages("tim", b"tanstaaftanstaaf")?
     if first != b"AUTH PLAIN AHRpbQB0YW5zdGFhZnRhbnN0YWFm\r\ndGlt\r\ndGFuc3RhYWZ0YW5zdGFhZg==\r\n" {
-        return Error(hex_text(first))
+        return Error(std.hex.encode(first))
     }
     let padded = auth_messages("ab", b"c")?
     if padded != b"AUTH PLAIN AGFiAGM=\r\nYWI=\r\nYw==\r\n" {
-        return Error(hex_text(padded))
+        return Error(std.hex.encode(padded))
     }
     Ok(())
-}
-
-fn hex_text(b: Bytes) -> String {
-    let mut text = string.new()
-    std.hex.encode_to(mut text, b)
-    take text
 }

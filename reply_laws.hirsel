@@ -56,7 +56,7 @@ fn refuses(
     let mut at: u64 = 0
     match reply.feed(mut p, wire, mut at) {
         Error(Protocol(got)) if got == why && at == at_wanted => Ok(()),
-        _ => Error(hex_text(wire)),
+        _ => Error(std.hex.encode(wire)),
     }
 }
 
@@ -75,10 +75,6 @@ pub fn refuses_invalid_reply_framing_at_the_first_offending_byte() -> Result[(),
     refuses(b"250 a\r\n", limits, ReplyLineLimit, 7)?
     limits.reply_lines_max = 1
     refuses(b"250-\r\n250 \r\n", limits, ReplyCountLimit, 7)
-}
-
-fn hex_text(b: Bytes) -> String {
-    std.hex.encode(b)
 }
 
 @test
@@ -177,7 +173,7 @@ pub fn rfc5321_server_transcripts() -> Result[(), String] {
         end += list.len(raw)
         match reply.feed(mut p, wire, mut at) {
             Ok(Event(r)) if r.code == code && r.lines == lines && at == end => (),
-            _ => return Error(hex_text(raw)),
+            _ => return Error(std.hex.encode(raw)),
         }
     }
     Ok(())
